@@ -553,6 +553,9 @@ function step(room, dt) {
 // ------------------------------------------------------------------- http --
 const app = express();
 const server = http.createServer(app);
+// `origin: '*'` is deliberate: the page may be served from GitHub Pages (or any
+// static host) while this server runs elsewhere. Auth is per-room-code, and the
+// server is authoritative, so a permissive origin does not weaken the game.
 const io = new Server(server, {
   cors: { origin: '*', methods: ['GET', 'POST'] },
   transports: ['websocket', 'polling'],
