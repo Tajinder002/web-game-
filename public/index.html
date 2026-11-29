@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Snack Attack! 🍔💥 Cute Multiplayer Food Fight</title>
+<link rel="stylesheet" href="style.css" />
+<!-- three.js is served from node_modules by our own Express server, so the
+     game never depends on a CDN (works behind sandboxes and offline). -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "/vendor/three/build/three.module.js",
+    "three/addons/": "/vendor/three/addons/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+
+  <!-- ======================= LOBBY ======================= -->
+  <section id="lobby" class="screen">
+    <div class="lobby-card">
+      <h1 class="logo">🍔 Snack Attack! 💥</h1>
+      <p class="tagline">A cute &amp; funny multiplayer food fight.<br/>Create a room, send the code to your friend, and splat each other with snacks!</p>
+
+      <label class="field-label" for="nameInput">Your name</label>
+      <input id="nameInput" maxlength="14" placeholder="e.g. CaptainCrumb" autocomplete="off" />
+
+      <label class="field-label">Pick your cutie</label>
+      <div id="charGrid" class="char-grid" role="radiogroup" aria-label="Choose character"></div>
+
+      <div class="row">
+        <button id="createBtn" class="btn btn-primary">🎉 Create Room</button>
+      </div>
+
+      <div class="divider"><span>or join a friend</span></div>
+
+      <div class="row join-row">
+        <input id="codeInput" maxlength="4" placeholder="CODE" autocomplete="off" />
+        <button id="joinBtn" class="btn btn-secondary">Join Room</button>
+      </div>
+      <p id="lobbyError" class="error" role="alert"></p>
+
+      <label class="check"><input type="checkbox" id="botsToggle" checked /> Add cute bots if it's just me (so I can test solo 🤖)</label>
+      <label class="check"><input type="checkbox" id="shakeToggle" checked /> Screen shake &amp; juice</label>
+
+      <details class="howto">
+        <summary>🎮 How to play</summary>
+        <ul>
+          <li><b>WASD / Arrows</b> — waddle around</li>
+          <li><b>Mouse</b> — aim &nbsp;•&nbsp; <b>Click (hold)</b> — throw snacks!</li>
+          <li><b>Space / Shift</b> — dash (zoomies!)</li>
+          <li><b>T</b> — taunt your friend 😜</li>
+          <li>Grab powerups: ❤️ heal • ⚡ speed • 💥 rapid fire • 🛡️ shield • 🍔 mega snack</li>
+          <li>First to <b>10 splats</b> wins. Don't get donut-holed! 🍩</li>
+          <li>📱 On phone: left stick moves, right stick aims &amp; fires.</li>
+          <li>🧊 Now in full 3D — use the high angle to peek around the picnic table!</li>
+        </ul>
+      </details>
+    </div>
+  </section>
+
+  <!-- ======================= GAME ======================= -->
+  <section id="game" class="screen hidden">
+    <header id="hud-top">
+      <div class="hud-left">
+        <span id="roomBadge" title="Share this code with your friend!">Room: <b id="roomCode">----</b></span>
+        <button id="copyBtn" class="mini-btn" title="Copy invite link">🔗 Copy invite</button>
+      </div>
+      <div class="hud-center">
+        <span id="timer">5:00</span>
+        <span id="target">First to 10 🍔</span>
+      </div>
+      <div class="hud-right">
+        <button id="tauntBtn" class="mini-btn" title="Taunt (T)">😜 Taunt</button>
+        <button id="muteBtn" class="mini-btn" title="Sound on/off">🔊</button>
+        <button id="leaveBtn" class="mini-btn danger" title="Leave room">🚪 Leave</button>
+      </div>
+    </header>
+
+    <div id="stage">
+      <canvas id="gameCanvas"></canvas>
+
+      <!-- Lobby overlay (inside game screen, before match starts) -->
+      <div id="waitingOverlay" class="overlay">
+        <div class="panel">
+          <h2 id="waitingTitle">🎉 Room ready!</h2>
+          <p>Share this code with your friend:</p>
+          <div class="big-code" id="bigCode">----</div>
+          <p class="hint">They open this page, type the code, and join. Then press Start!</p>
+          <ul id="lobbyList" class="lobby-list"></ul>
+          <label class="check center"><input type="checkbox" id="botsToggle2" checked /> Cute bots fill empty spots 🤖</label>
+          <button id="startBtn" class="btn btn-primary">▶️ Start Game</button>
+          <p id="waitingHint" class="hint"></p>
+        </div>
+      </div>
+
+      <!-- Game over overlay -->
+      <div id="overOverlay" class="overlay hidden">
+        <div class="panel">
+          <h2 id="winnerTitle">🏆 Winner!</h2>
+          <ul id="finalScores" class="lobby-list"></ul>
+          <button id="againBtn" class="btn btn-primary">🔁 Play Again</button>
+          <button id="lobbyBtn" class="btn btn-secondary">Back to Lobby</button>
+        </div>
+      </div>
+
+      <!-- Touch controls -->
+      <div id="touchUI" class="hidden">
+        <div id="stickMove" class="stick"><div class="nub"></div></div>
+        <div id="stickAim" class="stick"><div class="nub"></div></div>
+        <button id="dashBtn" class="touch-dash">💨</button>
+      </div>
+    </div>
+
+    <footer id="hud-bottom">
+      <div class="hp-wrap">
+        <span id="myFace">🐱</span>
+        <div class="hp-bar"><div id="hpFill"></div></div>
+        <span id="hpText">100</span>
+      </div>
+      <div id="powerIcons"></div>
+      <div id="dashWrap" title="Dash (Space)">💨 <div class="dash-bar"><div id="dashFill"></div></div></div>
+      <div id="scoreboard"></div>
+    </footer>
+
+    <div id="killFeed"></div>
+    <div id="toast"></div>
+  </section>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script type="module" src="client.js"></script>
+</body>
+</html>

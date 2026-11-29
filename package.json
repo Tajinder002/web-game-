@@ -1,0 +1,31 @@
+{
+  "name": "snack-attack",
+  "version": "1.0.0",
+  "description": "Snack Attack! \u2014 a cute & funny multiplayer 3D food-fight arena shooter. Create a room, share the code/link, and splat your friends with burgers and donuts.",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node test/multiplayer.test.js",
+    "test:3d": "node test/3d-scene.test.mjs && node test/3d-framing.test.mjs && node test/3d-runtime.test.mjs",
+    "test:all": "npm test && npm run test:3d"
+  },
+  "keywords": [
+    "game",
+    "multiplayer",
+    "shooter",
+    "socket.io",
+    "canvas"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.7.5"
+  }
+}

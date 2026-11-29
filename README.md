@@ -1,1 +1,106 @@
-# web-game-
+# 🍔 Snack Attack! 💥 — now in 3D
+
+A cute &amp; funny **multiplayer 3D food-fight arena shooter** for the browser.
+High-angle diorama camera, chunky toon critters, real depth to dodge around —
+and the same 4-letter room codes.
+Create a room, send the 4-letter code (or the invite link) to your friend, pick a
+cutie, and splat each other with burgers and donuts.
+
+![genre](https://img.shields.io/badge/genre-3D%20arena%20shooter-ff6b9d) ![players](https://img.shields.io/badge/players-1--8%20%2B%20bots-a29bfe) ![stack](https://img.shields.io/badge/stack-Node%20%2B%20Socket.IO%20%2B%20three.js-55efc4)
+
+## ▶️ Run it
+
+```bash
+npm install
+npm start
+# open http://localhost:3000
+```
+
+Then:
+
+1. Type a name, pick a cutie, press **🎉 Create Room**.
+2. Send the room code (top-left) or press **🔗 Copy invite** and send the link.
+3. Your friend opens the link, types their name, presses **Join Room**.
+4. Host presses **▶️ Start Game** — first to **10 splats** wins. 🏆
+
+Playing alone? Leave *"Add cute bots"* ticked and the room fills with silly bots
+so you can test everything solo.
+
+## 🎮 Controls
+
+| Action | Keyboard / mouse | Phone |
+| --- | --- | --- |
+| Move | `WASD` / arrow keys | left stick |
+| Aim | mouse (ray-cast onto the floor) | right stick |
+| Fire (hold) | left click | right stick pushed out |
+| Dash (zoomies) | `Space` / `Shift` | 💨 button |
+| Taunt | `T` | 😜 button |
+
+Powerups: ❤️ heal · ⚡ speed · 💥 rapid fire · 🛡️ shield · 🍔 mega snack.
+
+## 🍩 What's inside
+
+- **True 3D (three.js r187)** — procedural toon critters (no model downloads),
+  a picnic-blanket arena with a woven basket, benched picnic tables and fridges
+  you can duck behind, toon shading, soft shadow map, a gradient sky, dynamic
+  fog and colour-graded tone mapping. Everything is built from primitives, so
+  the whole game still loads instantly.
+- **3D-aware aim** — the cursor is ray-cast onto the floor plane at the height
+  snacks fly from, so the crosshair matches the real projectile path.
+  Your critter always faces your aim, and a ground ring marks you in the pack.
+- **Authoritative server** — a 30 Hz Node simulation owns positions, bullets,
+  HP, scores and powerups. Clients only send input, so nobody can cheat by
+  editing the page. The sim stays 2D (x/y); the client maps it onto the ground
+  plane, which is why the netcode is tiny and the tests fast.
+- **Rooms by code** — 4-letter codes plus `?room=CODE` invite links, host
+  promotion when the host leaves, up to 8 players.
+- **Bots** — fill empty slots, chase, strafe, flee at low HP, and taunt you.
+- **Juice** — trauma-based screen shake, squash & stretch, hit-stop on kills,
+  confetti, emoji particles, floating "SPLAT!" text and a kill feed with
+  randomised snack jokes.
+- **Audio** — all SFX are synthesised with WebAudio (no asset downloads), with
+  randomised pitch so shots don't sound identical.
+- **Mobile** — dual-stick touch controls, safe-area aware HUD.
+
+## 🗂 Layout
+
+```
+server/index.js          authoritative game loop, rooms, bots, netcode
+public/index.html        lobby + HUD markup, three.js import map
+public/style.css         cute picnic theme, responsive layout
+public/arena3d.js        three.js scene: models, lights, camera, particles
+public/client.js         netcode, input, HUD, sfx — drives the 3D arena
+test/multiplayer.test.js headless end-to-end multiplayer test
+test/3d-scene.test.mjs   builds every 3D model headlessly
+test/3d-framing.test.mjs camera framing + fog across aspect ratios
+test/3d-runtime.test.mjs 120 simulated frames of the real update path
+```
+
+## ✅ Tests
+
+```bash
+npm test        # multiplayer netcode (boots the real server, 2 clients)
+npm run test:3d # 3D scene builders, camera framing, 120-frame update path
+npm run test:all
+```
+
+The multiplayer suite boots the real server, connects two clients and checks
+room creation, joining by code, bad-code errors, ~30 Hz snapshots, server-side
+movement, projectile spawning, damage/splat scoring, and lobby updates when a
+player leaves.
+
+The 3D suite needs no GPU: it builds every model (all 8 critters + each prop
+type), solves the camera framing for desktop/tablet/portrait aspect ratios so
+the arena is never cropped or fogged out, and drives the real `Arena3D` class
+through 120 frames of spawns, deaths, respawns, powerups and round resets
+against a stubbed WebGL context — asserting nothing leaks.
+
+Note: `three` is served from `node_modules` by our own Express server (see the
+import map in `public/index.html`), so the game needs no CDN at runtime.
+
+## ⚠️ Note on hosting
+
+The server keeps rooms in memory, so a single instance is required for friends
+to find each other. To play over the internet, run it on one machine/box and
+share the public URL. For a two-player session on one network, the invite link
+works as-is.
