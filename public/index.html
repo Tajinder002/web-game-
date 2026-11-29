@@ -33,15 +33,17 @@
 
       <div class="row">
         <button id="createBtn" class="btn btn-primary">🎉 Create Room</button>
+        <p id="connecting" class="hint hidden">⏳ Waking up the snack server… this can take 30s on a free host.</p>
       </div>
 
       <div class="divider"><span>or join a friend</span></div>
 
       <div class="row join-row">
-        <input id="codeInput" maxlength="4" placeholder="CODE" autocomplete="off" />
+        <input id="codeInput" maxlength="4" placeholder="CODE" autocomplete="off" aria-label="Room code" />
         <button id="joinBtn" class="btn btn-secondary">Join Room</button>
       </div>
       <p id="lobbyError" class="error" role="alert"></p>
+      <p id="inviteHint" class="hint hidden"></p>
 
       <label class="check"><input type="checkbox" id="botsToggle" checked /> Add cute bots if it's just me (so I can test solo 🤖)</label>
       <label class="check"><input type="checkbox" id="shakeToggle" checked /> Screen shake &amp; juice</label>

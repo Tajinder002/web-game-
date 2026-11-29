@@ -183,3 +183,11 @@ input[type="text"], #nameInput, #codeInput {
   #target { display: none; }
   .hp-bar { width: 110px; }
 }
+
+/* invite-screen variant of the create button (kept secondary) */
+.btn-ghost {
+  background: #fff; color: #b08d7a; border: 2px dashed #ffd9e8;
+  box-shadow: none; font-size: 15px; font-weight: 700;
+}
+.btn-ghost:hover { background: #fff5f9; }
+.hint b { color: var(--pink); }

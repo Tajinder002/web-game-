@@ -98,6 +98,26 @@ against a stubbed WebGL context — asserting nothing leaks.
 Note: `three` is served from `node_modules` by our own Express server (see the
 import map in `public/index.html`), so the game needs no CDN at runtime.
 
+## 🔗 Playing with a friend (over the internet)
+
+Room codes only work if you and your friend open **the same running server**.
+A dev sandbox preview dies when the session sleeps, so for a link that keeps
+working, deploy the repo once (free tiers work fine):
+
+| Host | How |
+| --- | --- |
+| **Render** | New → Blueprint → pick this repo → Apply. `render.yaml` is included. Free tier sleeps when idle; first load takes ~30s. |
+| **Railway / Koyeb / Fly.io / Cloud Run** | Point it at this repo — the included `Dockerfile` runs `npm ci --omit=dev` and `npm start` on `$PORT`. |
+
+Then:
+1. Open `https://your-app.onrender.com` → type a name → pick a cutie → **Create Room**.
+2. Press **🔗 Copy invite** and send the link (`…/?room=ABCD`). It carries the code,
+   so your friend just types a name and presses **Join room ABCD**.
+3. Host presses **▶️ Start Game**. Bots fill empty slots, so you can practise solo.
+
+Rooms live in server memory: one instance, and a restart clears running rooms
+(scores are per-match anyway).
+
 ## ⚠️ Note on hosting
 
 The server keeps rooms in memory, so a single instance is required for friends

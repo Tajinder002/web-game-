@@ -6,8 +6,9 @@
   "scripts": {
     "start": "node server/index.js",
     "test": "node test/multiplayer.test.js",
+    "test:invite": "node test/invite.test.mjs",
     "test:3d": "node test/3d-scene.test.mjs && node test/3d-framing.test.mjs && node test/3d-runtime.test.mjs",
-    "test:all": "npm test && npm run test:3d"
+    "test:all": "npm test && npm run test:invite && npm run test:3d"
   },
   "keywords": [
     "game",
