@@ -19,6 +19,15 @@ export const toX = (px) => px * S - WORLD_HALF_X;
 export const toZ = (py) => py * S - WORLD_HALF_Z;
 
 // --------------------------------------------------------------- utilities --
+// Powerup gem colours (matches the HUD emoji: heal/speed/rapid/shield/mega).
+const PU_COLORS = { heal: 0xff6b6b, speed: 0xfeca57, rapid: 0xff9f43, shield: 0x74b9ff, mega: 0x55efc4 };
+
+// One colour per snack so the carried item is identifiable at a glance.
+const SNACK_COLORS = {
+  '🍔': 0xe8a95c, '🍩': 0xff8fc0, '🍕': 0xf5b866, '🍟': 0xffd76a,
+  '🧁': 0xffc2dd, '🍦': 0xfff0f5, '🌮': 0xf2c25c, '🍪': 0xc98a4b,
+};
+
 const CUTE_PALETTE = {
   table: 0xffc9d9, tableEdge: 0xff9fbb, leg: 0xd98ca6,
   fridge: 0xdff4ff, fridgeEdge: 0x9fd8ff, basket: 0xe8b464,
@@ -50,7 +59,6 @@ function toon(color, opts = {}) {
   return new THREE.MeshToonMaterial({ color, gradientMap: toonRamp(), ...opts });
 }
 
-/** Build the little 4-face emoji-ish canvas texture used for food & faces. */
 // Soft radial glow, built once and shared by every powerup halo.
 let GLOW_TEX = null;
 function glowTexture() {
@@ -68,33 +76,6 @@ function glowTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   GLOW_TEX = tex;
-  return tex;
-}
-
-const FACE_CACHE = new Map();
-export function faceTexture(emoji, bg = null) {
-  const key = `${emoji}|${bg || ''}`;
-  if (FACE_CACHE.has(key)) return FACE_CACHE.get(key);
-  FACE_CACHE.set(key, _buildFaceTexture(emoji, bg));
-  return FACE_CACHE.get(key);
-}
-
-function _buildFaceTexture(emoji, bg = null) {
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const ctx = c.getContext('2d');
-  if (bg) {
-    ctx.fillStyle = bg;
-    ctx.beginPath(); ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.font = `${size * 0.72}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(emoji, size / 2, size * 0.54);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
   return tex;
 }
 
@@ -233,8 +214,8 @@ export function buildObstacle(o) {
     handle.position.set(w * 0.32, 0.82, d / 2 + 0.02);
     g.add(handle);
     const magnet = new THREE.Mesh(
-      new THREE.SphereGeometry(0.1, 12, 10),
-      new THREE.MeshBasicMaterial({ map: faceTexture('🍩'), toneMapped: false }),
+      new THREE.TorusGeometry(0.075, 0.035, 6, 12),
+      toon(0xff8fc0),
     );
     magnet.position.set(-w * 0.2, 1.15, d / 2 + 0.03);
     g.add(magnet);
@@ -280,32 +261,66 @@ export function buildFighter({ color, emoji, food, name, isBot, isMe }) {
     body.add(foot);
   }
 
-  // Face: emoji on a floating billboard-ish plate facing +Z.
-  // Faces are billboards: keep depthWrite ON and lift them slightly off the
-  // body sphere. (depthWrite:false made them lose the depth test against the
-  // torso, which is why critters rendered as faceless blobs.)
-  const faceMat = new THREE.MeshBasicMaterial({
-    map: faceTexture(emoji, '#fffaf4'),
-    transparent: true,
-    depthWrite: true,
-    toneMapped: false,
-  });
-  faceMat.polygonOffset = true;
-  faceMat.polygonOffsetFactor = -2;
-  const face = new THREE.Mesh(new THREE.CircleGeometry(0.32, 20), faceMat);
-  face.position.set(0, 0.52, 0.405);
-  body.add(face);
+  // ---------------- face ----------------
+  // Built from geometry, not an emoji texture: emoji glyphs render as black
+  // squares/dots on machines without a canvas-usable emoji font (that is what
+  // the screenshot showed), and a fixed face also reads better at this scale.
+  const faceGroup = new THREE.Group();
+  faceGroup.position.set(0, 0.52, 0.30);
+  body.add(faceGroup);
+
+  const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+  const pupilMat = new THREE.MeshBasicMaterial({ color: 0x2b2320, toneMapped: false });
+  const eyeGeo = new THREE.SphereGeometry(0.085, 10, 8);
+  const pupilGeo = new THREE.SphereGeometry(0.045, 8, 6);
+  for (const sx of [-1, 1]) {
+    const white = new THREE.Mesh(eyeGeo, eyeWhiteMat);
+    white.position.set(sx * 0.13, 0.03, 0.09);
+    white.scale.set(1, 1.05, 0.7);
+    faceGroup.add(white);
+    const pupil = new THREE.Mesh(pupilGeo, pupilMat);
+    pupil.position.set(sx * 0.13, 0.02, 0.155);
+    pupil.scale.set(1, 1, 0.6);
+    faceGroup.add(pupil);
+    // rosy cheek
+    const cheek = new THREE.Mesh(
+      new THREE.SphereGeometry(0.055, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xff9bb5, transparent: true, opacity: 0.75, toneMapped: false }),
+    );
+    cheek.position.set(sx * 0.235, -0.07, 0.06);
+    cheek.scale.set(1, 0.7, 0.4);
+    faceGroup.add(cheek);
+  }
+  // little smile: a squashed torus arc
+  const smile = new THREE.Mesh(
+    new THREE.TorusGeometry(0.055, 0.018, 6, 10, Math.PI),
+    new THREE.MeshBasicMaterial({ color: 0x2b2320, toneMapped: false }),
+  );
+  smile.position.set(0, -0.06, 0.14);
+  smile.rotation.z = Math.PI;
+  faceGroup.add(smile);
+
+  // Snout/nose for a bit of personality.
+  const nose = new THREE.Mesh(
+    new THREE.SphereGeometry(0.038, 8, 6),
+    new THREE.MeshBasicMaterial({ color: 0x3d2c29, toneMapped: false }),
+  );
+  nose.position.set(0, -0.005, 0.16);
+  nose.scale.set(1.2, 0.9, 0.8);
+  faceGroup.add(nose);
 
   // Held snack: sticks out along +X, parented to the aiming group.
   const aim = new THREE.Group();
   aim.position.set(0, 0.5, 0);
   body.add(aim);
+  // The snack you carry: a simple coloured ball (real geometry, never an emoji
+  // texture). The full food models fly as projectiles.
   const snack = new THREE.Mesh(
-    new THREE.BoxGeometry(0.34, 0.34, 0.34),
-    new THREE.MeshBasicMaterial({ map: faceTexture(food), toneMapped: false }),
+    new THREE.SphereGeometry(0.12, 10, 8),
+    toon(SNACK_COLORS[food] || 0xf0b866),
   );
   snack.position.set(0.46, 0, 0);
-  snack.castShadow = true;
+  snack.castShadow = !isBot;
   aim.add(snack);
 
   // Name tag (canvas sprite, always faces camera). Optional: the lobby turntable
@@ -355,7 +370,7 @@ export function buildFighter({ color, emoji, food, name, isBot, isMe }) {
   laser.visible = isMe;
   root.add(laser);
 
-  root.userData = { body, aim, shield, tag, ring, laser, torso, blob };
+  root.userData = { body, aim, shield, tag, ring, laser, torso, blob, faceGroup };
   // Exposed for the lobby preview so it can hide gameplay-only decorations.
   root.userData.setDecorations = (visible) => {
     ring.visible = visible;
@@ -489,9 +504,8 @@ export class Arena3D {
     scene.add(rim);
 
     // Shared geometries/materials for thrown snacks (cheap to instance).
-    this.projectileGeo = new THREE.BoxGeometry(0.34, 0.34, 0.34);
+    this.snackProtos = new Map(); // food key -> prototype Group (cloned per shot)
     this.particleGeo = new THREE.SphereGeometry(0.09, 8, 6);
-    this.snackMats = new Map();
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -742,11 +756,93 @@ export class Arena3D {
     this.particles.length = 0;
   }
   addTrauma(n) { this.trauma = Math.min(1, this.trauma + n); }
-  _snackMat(food) {
-    if (!this.snackMats.has(food)) {
-      this.snackMats.set(food, new THREE.MeshBasicMaterial({ map: faceTexture(food) }));
+  /**
+   * Thrown snacks are built from primitives, NOT emoji textures.
+   * Canvas-rendered emoji come out as black squares on machines whose emoji
+   * font is missing in the canvas context (that's exactly what the screenshot
+   * showed), so every projectile is real geometry now.
+   */
+  _snackMesh(food, mega) {
+    const key = food + (mega ? ':big' : '');
+    if (this.snackProtos.has(key)) return this.snackProtos.get(key).clone();
+
+    let mesh;
+    const bun = 0xf0b866, bunDark = 0xd9942f, meat = 0x8e4b32, cheese = 0xffcf3d;
+    if (food === '🍔') {
+      mesh = new THREE.Group();
+      const bottom = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 8), toon(bun));
+      bottom.scale.set(1, 0.55, 1); bottom.position.y = -0.08;
+      const patty = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.07, 12), toon(meat));
+      const cheeseSlice = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.02, 0.4), toon(cheese));
+      cheeseSlice.position.y = 0.03; cheeseSlice.rotation.y = 0.4;
+      const top = new THREE.Mesh(new THREE.SphereGeometry(0.21, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), toon(bunDark));
+      top.position.y = 0.06;
+      mesh.add(bottom, patty, cheeseSlice, top);
+    } else if (food === '🍩') {
+      mesh = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.085, 8, 14), toon(0xf9a8c4));
+      const icing = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.086, 8, 14, Math.PI * 1.3), toon(0xff8fc0));
+      icing.rotation.y = 0.5;
+      const g = new THREE.Group(); g.add(mesh, icing); mesh = g;
+    } else if (food === '🍕') {
+      mesh = new THREE.Group();
+      const slice = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.04, 3), toon(0xf5b866));
+      slice.rotation.z = Math.PI / 2; slice.rotation.y = Math.PI / 6;
+      const pep = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.02, 8), toon(0xd94f4f));
+      pep.position.set(0.04, 0.05, 0);
+      mesh.add(slice, pep);
+    } else if (food === '🍟') {
+      mesh = new THREE.Group();
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.14), toon(0xe23a3a));
+      box.position.y = -0.06;
+      for (let i = -1; i <= 1; i++) {
+        const fry = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.26, 0.05), toon(0xffd76a));
+        fry.position.set(i * 0.07, 0.06, (i % 2) * 0.03);
+        fry.rotation.z = i * 0.2;
+        mesh.add(fry);
+      }
+      mesh.add(box);
+    } else if (food === '🧁') {
+      mesh = new THREE.Group();
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.16, 10), toon(0xd8a26a));
+      cup.position.y = -0.06;
+      const frost = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), toon(0xffc2dd));
+      frost.position.y = 0.08; frost.scale.y = 0.8;
+      const cherry = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), toon(0xe23a5a));
+      cherry.position.y = 0.2;
+      mesh.add(cup, frost, cherry);
+    } else if (food === '🍦') {
+      mesh = new THREE.Group();
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.25, 10), toon(0xe0b074));
+      cone.position.y = -0.08; cone.rotation.x = Math.PI;
+      const scoopA = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), toon(0xfff0f5));
+      scoopA.position.y = 0.08;
+      const scoopB = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), toon(0xb7e7c9));
+      scoopB.position.set(0.02, 0.2, 0);
+      mesh.add(cone, scoopA, scoopB);
+    } else if (food === '🌮') {
+      mesh = new THREE.Group();
+      const shell = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), toon(0xf2c25c));
+      shell.rotation.z = Math.PI;
+      const fill = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.07, 0.16), toon(0x6fb84a));
+      fill.position.y = 0.03;
+      mesh.add(shell, fill);
+    } else {
+      // default cookie
+      mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 12), toon(0xc98a4b));
+      const chipGeo = new THREE.SphereGeometry(0.03, 6, 5);
+      const chipMat = toon(0x5a3520);
+      for (let i = 0; i < 5; i++) {
+        const chip = new THREE.Mesh(chipGeo, chipMat);
+        const a = (i / 5) * Math.PI * 2;
+        chip.position.set(Math.cos(a) * 0.1, 0.03, Math.sin(a) * 0.1);
+        mesh.add(chip);
+      }
     }
-    return this.snackMats.get(food);
+
+    mesh.traverse((o) => { if (o.isMesh) o.castShadow = !this.isMobile; });
+    if (mega) mesh.scale.setScalar(1.7);
+    this.snackProtos.set(key, mesh);
+    return mesh.clone();
   }
 
   /** Screen pixel -> arena sim coords, for mouse aiming. */
@@ -863,9 +959,7 @@ export class Arena3D {
       seenB.add(b.id);
       let m = this.projectiles.get(b.id);
       if (!m) {
-        m = new THREE.Mesh(this.projectileGeo, this._snackMat(b.food));
-        if (b.mega) m.scale.setScalar(1.7);
-        m.castShadow = true;
+        m = this._snackMesh(b.food, b.mega);
         this.scene.add(m);
         this.projectiles.set(b.id, m);
       }
@@ -873,7 +967,7 @@ export class Arena3D {
       m.position.set(toX(b.x), this.aimHeight, toZ(b.y));
       // Tumble from the id so each snack spins differently, bounded per frame.
       const t = performance.now() / 1000 + b.id;
-      m.rotation.set(t * 7, t * 9, t * 5);
+      m.rotation.set(t * 4, t * 5.5, t * 3.2);
     }
     for (const [id, m] of this.projectiles) {
       if (!seenB.has(id)) {
@@ -894,9 +988,10 @@ export class Arena3D {
           new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 }),
         );
         g.add(bubble);
+        // Coloured gem per powerup type (no emoji textures — see _snackMesh).
         const icon = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.42, 0.42),
-          new THREE.MeshBasicMaterial({ map: faceTexture(p.emoji), transparent: true, depthWrite: false }),
+          new THREE.OctahedronGeometry(0.17, 0),
+          new THREE.MeshBasicMaterial({ color: PU_COLORS[p.type] || 0xffffff, toneMapped: false }),
         );
         g.add(icon);
         // A PointLight per pickup forces three to recompile every material in

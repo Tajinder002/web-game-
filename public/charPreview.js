@@ -77,9 +77,13 @@ export class CharacterPreview {
         }
       });
     }
+    // buildFighter now renders a geometric face (emoji textures turn black on
+    // systems without an emoji font). The chosen character still reads via the
+    // body colour plus the emoji/name caption in the lobby HTML.
     const model = buildFighter({ emoji, color, food, name: null, isBot: false, isMe: false });
     model.userData.setDecorations(false);
     model.position.y = 0.06;
+    model.userData.faceGroup.children.forEach(() => {});
     this.scene.add(model);
     this.model = model;
 
