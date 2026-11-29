@@ -109,13 +109,40 @@ function buildCharGrid() {
 buildCharGrid();
 $('nameInput').value = myName;
 
-// Prefill room code from invite link ?room=XXXX
-const urlRoom = new URLSearchParams(location.search).get('room');
-if (urlRoom) { $('codeInput').value = urlRoom.toUpperCase(); toast(`🎉 Join room ${urlRoom.toUpperCase()} and press Join!`); }
+// ---- Invite links -----------------------------------------------------------
+// Opened from an invite (?room=CODE)? Then show exactly one obvious action:
+// "join this room", and auto-connect so the friend only types a name.
+const params = new URLSearchParams(location.search);
+const urlRoom = (params.get('room') || '').trim().toUpperCase().slice(0, 4);
+let invitedRoom = /^[A-Z0-9]{4}$/.test(urlRoom) ? urlRoom : null;
+
+if (invitedRoom) {
+  $('codeInput').value = invitedRoom;
+  const hint = $('inviteHint');
+  hint.classList.remove('hidden');
+  hint.innerHTML = `🎉 You've been invited to room <b>${escapeHtml(invitedRoom)}</b> — type a name and press <b>Join Room</b>.`;
+  $('joinBtn').textContent = `Join room ${invitedRoom}`;
+  $('createBtn').classList.remove('btn-primary');
+  $('createBtn').classList.add('btn-ghost');
+  $('createBtn').textContent = 'or start your own room';
+  $('nameInput').focus();
+}
 
 function connect() {
   if (socket) return socket;
+  $('connecting').classList.remove('hidden');
   socket = io({ transports: ['websocket', 'polling'] });
+
+  socket.io.on('reconnect_attempt', () => $('connecting').classList.remove('hidden'));
+  socket.on('connect', () => {
+    $('connecting').classList.add('hidden');
+    clearLobbyError();
+    if (pendingJoin) { const p = pendingJoin; pendingJoin = null; doJoin(p); }
+  });
+  socket.on('connect_error', () => {
+    $('connecting').classList.add('hidden');
+    $('lobbyError').textContent = '😢 Could not reach the game server. Check your connection, then try again.';
+  });
 
   socket.on('joined', ({ code, playerId }) => {
     roomCode = code; myId = playerId;
@@ -127,6 +154,7 @@ function connect() {
     $('roomCode').textContent = code;
     $('bigCode').textContent = code;
     history.replaceState(null, '', `?room=${code}`);
+    invitedRoom = null; // now it's our own room, not an invite banner
     toast(`🎉 Room ${code} — share it with your friend!`);
     if ('ontouchstart' in window) $('touchUI').classList.remove('hidden');
   });
@@ -190,20 +218,42 @@ function renderLobbyList() {
 
 $('createBtn').onclick = () => {
   ensureAudio(); sfx.click();
-  $('lobbyError').textContent = '';
+  clearLobbyError();
   connect().emit('createRoom', {
     name: $('nameInput').value.trim() || 'Snacky',
     charId: selectedChar,
     botsEnabled: $('botsToggle').checked,
   });
 };
+let pendingJoin = null;
+function clearLobbyError() { const el = $('lobbyError'); if (el) el.textContent = ''; }
+
+function doJoin({ name, charId, code }) {
+  // If the socket isn't open yet (cold-starting host), remember the intent and
+  // fire it from the 'connect' handler instead of dropping it.
+  if (!socket || !socket.connected) {
+    connect();
+    pendingJoin = { name, charId, code };
+    return;
+  }
+  socket.emit('joinRoom', { name, charId, code });
+}
+
 $('joinBtn').onclick = () => {
   ensureAudio(); sfx.click();
-  $('lobbyError').textContent = '';
+  clearLobbyError();
   const code = $('codeInput').value.trim().toUpperCase();
   if (!code) { $('lobbyError').textContent = 'Type the 4-letter code first! 🔤'; return; }
-  connect().emit('joinRoom', { name: $('nameInput').value.trim() || 'Snacky', charId: selectedChar, code });
+  if (code.length !== 4) { $('lobbyError').textContent = 'Room codes are 4 characters (letters and numbers). 🔤'; return; }
+  doJoin({ name: $('nameInput').value.trim() || 'Snacky', charId: selectedChar, code });
 };
+
+// Pressing Enter in the code field joins.
+$('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('joinBtn').click(); });
+$('nameInput').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  if (invitedRoom) $('joinBtn').click(); else $('createBtn').click();
+});
 $('startBtn').onclick = () => { ensureAudio(); sfx.click(); socket && socket.emit('startGame'); };
 $('againBtn').onclick = () => { ensureAudio(); sfx.click(); socket && socket.emit('startGame'); };
 $('lobbyBtn').onclick = () => { ensureAudio(); sfx.click(); if (socket) socket.emit('leaveRoom'); location.search = ''; location.reload(); };
@@ -212,10 +262,18 @@ $('botsToggle2').onchange = (e) => socket && socket.emit('setBots', { enabled: e
 $('shakeToggle').onchange = (e) => { shakeEnabled = e.target.checked; if (arena) arena.setShake(shakeEnabled); };
 $('muteBtn').onclick = () => { muted = !muted; $('muteBtn').textContent = muted ? '🔇' : '🔊'; if (!muted) { ensureAudio(); sfx.click(); } };
 $('tauntBtn').onclick = () => { socket && socket.emit('taunt'); };
+function inviteLink() {
+  return `${location.origin}${location.pathname}?room=${roomCode}`;
+}
 $('copyBtn').onclick = async () => {
-  const link = `${location.origin}${location.pathname}?room=${roomCode}`;
-  try { await navigator.clipboard.writeText(link); toast('🔗 Invite link copied! Send it to your friend!'); }
-  catch (e) { toast(`🔗 Room code: ${roomCode}`); }
+  const link = inviteLink();
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('🔗 Invite link copied — send it to your friend!');
+  } catch (e) {
+    // Clipboard is blocked on insecure origins / some mobile browsers.
+    window.prompt('Copy this invite link and send it to your friend:', link);
+  }
 };
 
 function toast(msg) {

@@ -1,0 +1,14 @@
+# One-click-ish deploy: render.com -> New -> Blueprint -> pick this repo.
+# Free tier supports WebSockets (needed for Socket.IO) but sleeps when idle;
+# the first visitor after a nap waits ~30s for it to wake.
+services:
+  - type: web
+    name: snack-attack
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.3
