@@ -31,6 +31,7 @@ globalThis.document = {
       get(t, k) {
         if (k === 'measureText') return (s) => ({ width: String(s).length * 30 });
         if (k === 'createLinearGradient') return () => ({ addColorStop: noop });
+        if (k === 'createRadialGradient') return () => ({ addColorStop: noop });
         if (typeof k === 'string') return () => {};
         return undefined;
       },

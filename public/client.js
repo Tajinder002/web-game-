@@ -38,6 +38,33 @@ let started = false, over = false;
 let muted = false;
 let shakeEnabled = $('shakeToggle') ? $('shakeToggle').checked : true;
 
+// Two-finger drag on the game area = look around (mobile PUBG-style).
+const lookPointers = new Map();
+function bindTouchLook() {
+  const stage = $('stage');
+  if (!stage) return;
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    // Ignore fingers that landed on the sticks/buttons.
+    if (e.target.closest && e.target.closest('#touchUI')) return;
+    lookPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!lookPointers.has(e.pointerId)) return;
+    const prev = lookPointers.get(e.pointerId);
+    if (arena && lookPointers.size >= 2) {
+      // Only with two fingers down, so single-tap aiming still works.
+      arena.look(e.clientX - prev.x, e.clientY - prev.y, 0.005);
+    }
+    lookPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  });
+  const clear = (e) => lookPointers.delete(e.pointerId);
+  stage.addEventListener('pointerup', clear);
+  stage.addEventListener('pointercancel', clear);
+  stage.addEventListener('pointerleave', clear);
+}
+bindTouchLook();
+
 function isTouchDevice() {
   return window.matchMedia && window.matchMedia('(hover: none), (pointer: coarse)').matches;
 }
@@ -441,6 +468,7 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') { dashQueued = true; e.preventDefault(); }
   if (e.code === 'KeyT') socket && socket.emit('taunt');
+  if (e.code === 'KeyR' && arena) arena.resetView();
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
@@ -451,15 +479,47 @@ window.addEventListener('resize', () => { if (arena) arena.resize(); });
 
 // Mouse aiming: raycast through the cursor onto the play plane, which gives
 // real 3D aim (screenToWorld lives in the 3D renderer section below).
+let looking = false;
+let lastLook = { x: 0, y: 0 };
+
 canvas.addEventListener('mousemove', (e) => {
+  if (looking && arena) {
+    // Right-drag (or middle-drag) orbits the view, PUBG style.
+    arena.look(e.clientX - lastLook.x, e.clientY - lastLook.y);
+    lastLook = { x: e.clientX, y: e.clientY };
+    return;
+  }
   const p = screenToWorld(e.clientX, e.clientY);
   if (p) { mouse.x = p.x; mouse.y = p.y; }
 });
+
+canvas.addEventListener('mousedown', (e) => {
+  ensureAudio();
+  if (e.button === 0) mouse.down = true;
+  if (e.button === 2 || e.button === 1) {
+    looking = true;
+    lastLook = { x: e.clientX, y: e.clientY };
+    canvas.style.cursor = 'grabbing';
+    e.preventDefault();
+  }
+});
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 0) mouse.down = false;
+  if (looking) { looking = false; canvas.style.cursor = ''; }
+});
 canvas.addEventListener('mousedown', (e) => { ensureAudio(); if (e.button === 0) mouse.down = true; });
-window.addEventListener('mouseup', () => { mouse.down = false; });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 // Mouse aiming needs the pointer to stay inside the stage.
 canvas.addEventListener('mouseleave', () => { mouse.down = false; });
+
+// Camera turn keys (Q/E) run continuously, like a look stick.
+function applyCameraKeys(dt) {
+  if (!arena) return;
+  let turn = 0;
+  if (keys.has('KeyQ')) turn += 1;
+  if (keys.has('KeyE')) turn -= 1;
+  if (turn !== 0) arena.look(turn * 620 * dt, 0);
+}
 
 function readMoveInput() {
   let mx = 0, my = 0;
@@ -615,6 +675,7 @@ function loop(t) {
   const dt = Math.min(0.05, (t - lastT) / 1000);
   lastT = t;
   const inGame = !gameEl.classList.contains('hidden');
+  if (inGame) applyCameraKeys(dt);
   if (inGame && snapshot) {
     if (!arena) ensureArena();
     if (arena) {
