@@ -110,6 +110,27 @@ working, deploy the repo once (free tiers work fine):
 | **Render** | New → Blueprint → pick this repo → Apply. `render.yaml` is included. Free tier sleeps when idle; first load takes ~30s. |
 | **Railway / Koyeb / Fly.io / Cloud Run** | Point it at this repo — the included `Dockerfile` runs `npm ci --omit=dev` and `npm start` on `$PORT`. |
 
+### Deploying on Render, step by step (easiest permanent link)
+
+1. Go to **render.com** and sign in with GitHub.
+2. Click **New** (top right) → **Blueprint**.
+3. Choose the repo `Tajinder002/web-game-` → **Connect**. (If Render asks for
+   permission to see your repos, allow it — public repos only need read access.)
+4. It reads `render.yaml` and shows one service called **snack-attack**:
+   build command `npm ci`, start command `npm start`, plan **Free**. Click
+   **Apply** / **Create**.
+5. Wait ~2–3 minutes. The log ends with
+   `🍔 Snack Attack! server listening on http://0.0.0.0:10000`.
+6. Copy the URL at the top, e.g. `https://snack-attack-abcd.onrender.com`.
+   Open it — the game should load. Test with `/health`: it should show
+   `{"ok":true,...}`.
+7. That URL **is** your game. Send it, or press **🔗 Copy invite** inside the game
+   to send a link with the room code already inside.
+
+Free-tier notes: the service sleeps after ~15 minutes of no visitors, and the
+next visit takes ~30 s to wake (the game shows "waking up the snack server").
+Rooms live in memory, so a sleep/restart clears open rooms — just make a new one.
+
 ### Can I host the page on GitHub Pages?
 Yes for the **page**, no for the **game server** — Pages only serves static
 files, and multiplayer needs Node + WebSockets. The split is supported:
