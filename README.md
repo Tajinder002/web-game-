@@ -60,7 +60,12 @@ Powerups: ❤️ heal · ⚡ speed · 💥 rapid fire · 🛡️ shield · 🍔 
   randomised snack jokes.
 - **Audio** — all SFX are synthesised with WebAudio (no asset downloads), with
   randomised pitch so shots don't sound identical.
-- **Mobile** — dual-stick touch controls, safe-area aware HUD.
+- **Mobile** — dual-stick touch controls plus dash/taunt buttons, safe-area aware
+  HUD, responsive lobby/HUD breakpoints, and an automatic performance tier on
+  phones (no shadow map, capped pixel ratio) with WebGL context-loss recovery.
+- **Live 3D character preview** — pick a cutie in the lobby and it spins on a
+  turntable on the right exactly as it looks in the match, snack included.
+  Arrow buttons step through the roster; it pauses when hidden to save battery.
 
 ## 🗂 Layout
 
@@ -71,10 +76,12 @@ public/style.css         cute picnic theme, responsive layout
 public/arena3d.js        three.js scene: models, lights, camera, particles
 public/client.js         netcode, input, HUD, sfx — drives the 3D arena
 public/config.js         where the multiplayer server lives (Pages hosting)
+public/charPreview.js    lobby turntable that previews your 3D character
 test/multiplayer.test.js headless end-to-end multiplayer test
 test/3d-scene.test.mjs   builds every 3D model headlessly
 test/3d-framing.test.mjs camera framing + fog across aspect ratios
 test/3d-runtime.test.mjs 120 simulated frames of the real update path
+test/preview.test.mjs    lobby preview swaps models + mobile quality tiers
 ```
 
 ## ✅ Tests
