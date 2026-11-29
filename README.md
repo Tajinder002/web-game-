@@ -70,6 +70,7 @@ public/index.html        lobby + HUD markup, three.js import map
 public/style.css         cute picnic theme, responsive layout
 public/arena3d.js        three.js scene: models, lights, camera, particles
 public/client.js         netcode, input, HUD, sfx — drives the 3D arena
+public/config.js         where the multiplayer server lives (Pages hosting)
 test/multiplayer.test.js headless end-to-end multiplayer test
 test/3d-scene.test.mjs   builds every 3D model headlessly
 test/3d-framing.test.mjs camera framing + fog across aspect ratios
@@ -108,6 +109,24 @@ working, deploy the repo once (free tiers work fine):
 | --- | --- |
 | **Render** | New → Blueprint → pick this repo → Apply. `render.yaml` is included. Free tier sleeps when idle; first load takes ~30s. |
 | **Railway / Koyeb / Fly.io / Cloud Run** | Point it at this repo — the included `Dockerfile` runs `npm ci --omit=dev` and `npm start` on `$PORT`. |
+
+### Can I host the page on GitHub Pages?
+Yes for the **page**, no for the **game server** — Pages only serves static
+files, and multiplayer needs Node + WebSockets. The split is supported:
+
+1. Deploy `server/` somewhere that runs Node (Render, Railway, Fly…) → you get
+   e.g. `https://snack-attack.onrender.com`.
+2. Put that URL in `public/config.js`:
+   ```js
+   window.SNACK_CONFIG = { serverUrl: 'https://snack-attack.onrender.com' };
+   ```
+3. Settings → Pages → Source: **GitHub Actions**. The included
+   `.github/workflows/pages.yml` publishes the client (with three.js vendored)
+   to `https://<you>.github.io/web-game-/`.
+
+Your shareable link is then the Pages URL + `?room=CODE`, and the browser talks
+to the hosted server for the match. `npm run test:external` proves this split
+works (static origin + remote server).
 
 Then:
 1. Open `https://your-app.onrender.com` → type a name → pick a cutie → **Create Room**.

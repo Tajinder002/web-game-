@@ -133,7 +133,21 @@
   </section>
 </div>
 
-<script src="/socket.io/socket.io.js"></script>
+<!-- The game server may live on another origin (e.g. a static GitHub Pages
+     front-end talking to a hosted Socket.IO server). config.js sets it. -->
+<script src="config.js"></script>
+<script>
+  (function loadSocketIo() {
+    var base = (window.SNACK_CONFIG && window.SNACK_CONFIG.serverUrl) || '';
+    var s = document.createElement('script');
+    s.src = base.replace(/\/$/, '') + '/socket.io/socket.io.js';
+    s.onerror = function () {
+      var el = document.getElementById('lobbyError');
+      if (el) el.textContent = '😢 Game server not configured yet — see config.js.';
+    };
+    document.head.appendChild(s);
+  })();
+</script>
 <script type="module" src="client.js"></script>
 </body>
 </html>

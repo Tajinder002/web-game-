@@ -128,10 +128,21 @@ if (invitedRoom) {
   $('nameInput').focus();
 }
 
+// Where the multiplayer server lives. Empty = same origin (normal hosting).
+const SERVER_URL = ((window.SNACK_CONFIG && window.SNACK_CONFIG.serverUrl) || '').replace(/\/$/, '');
+
 function connect() {
   if (socket) return socket;
   $('connecting').classList.remove('hidden');
-  socket = io({ transports: ['websocket', 'polling'] });
+  if (!window.io) {
+    // The socket.io client script failed to load (bad serverUrl / server down).
+    $('connecting').classList.add('hidden');
+    $('lobbyError').textContent = SERVER_URL
+      ? `😢 Can't reach the game server at ${SERVER_URL}. Is it running?`
+      : '😢 Game server not configured — set serverUrl in config.js.';
+    return null;
+  }
+  socket = io(SERVER_URL || undefined, { transports: ['websocket', 'polling'] });
 
   socket.io.on('reconnect_attempt', () => $('connecting').classList.remove('hidden'));
   socket.on('connect', () => {
@@ -219,7 +230,8 @@ function renderLobbyList() {
 $('createBtn').onclick = () => {
   ensureAudio(); sfx.click();
   clearLobbyError();
-  connect().emit('createRoom', {
+  const c = connect();
+  if (c) c.emit('createRoom', {
     name: $('nameInput').value.trim() || 'Snacky',
     charId: selectedChar,
     botsEnabled: $('botsToggle').checked,
@@ -232,7 +244,7 @@ function doJoin({ name, charId, code }) {
   // If the socket isn't open yet (cold-starting host), remember the intent and
   // fire it from the 'connect' handler instead of dropping it.
   if (!socket || !socket.connected) {
-    connect();
+    if (!connect()) return; // serverUrl misconfigured; error already shown
     pendingJoin = { name, charId, code };
     return;
   }
@@ -263,6 +275,8 @@ $('shakeToggle').onchange = (e) => { shakeEnabled = e.target.checked; if (arena)
 $('muteBtn').onclick = () => { muted = !muted; $('muteBtn').textContent = muted ? '🔇' : '🔊'; if (!muted) { ensureAudio(); sfx.click(); } };
 $('tauntBtn').onclick = () => { socket && socket.emit('taunt'); };
 function inviteLink() {
+  // Points at this page (GitHub Pages or self-hosted), with the code inside.
+  // The friend's browser then talks to SERVER_URL from config.js.
   return `${location.origin}${location.pathname}?room=${roomCode}`;
 }
 $('copyBtn').onclick = async () => {
