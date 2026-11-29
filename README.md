@@ -34,6 +34,7 @@ so you can test everything solo.
 | Aim | mouse (ray-cast onto the floor) | right stick |
 | Fire (hold) | left click | right stick pushed out |
 | Dash (zoomies) | `Space` / `Shift` | 💨 button |
+| Look around | right-drag / `Q` `E` / `R` reset | two-finger drag |
 | Taunt | `T` | 😜 button |
 
 Powerups: ❤️ heal · ⚡ speed · 💥 rapid fire · 🛡️ shield · 🍔 mega snack.
@@ -63,6 +64,9 @@ Powerups: ❤️ heal · ⚡ speed · 💥 rapid fire · 🛡️ shield · 🍔 
 - **Mobile** — dual-stick touch controls plus dash/taunt buttons, safe-area aware
   HUD, responsive lobby/HUD breakpoints, and an automatic performance tier on
   phones (no shadow map, capped pixel ratio) with WebGL context-loss recovery.
+- **Look around in 3D** — third-person orbit camera: **right-drag** or **Q/E** to
+  swing the view, **R** to reset, **two fingers** on a phone. The camera
+  re-solves its distance for the new angle, so the arena never gets cropped.
 - **Live 3D character preview** — pick a cutie in the lobby and it spins on a
   turntable on the right exactly as it looks in the match, snack included.
   Arrow buttons step through the roster; it pauses when hidden to save battery.
