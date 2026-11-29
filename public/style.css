@@ -285,3 +285,6 @@ input[type="text"], #nameInput, #codeInput {
   .touch-taunt { right: max(148px, calc(env(safe-area-inset-right) + 126px)); }
   .stick { bottom: max(26px, env(safe-area-inset-bottom)); }
 }
+
+/* music toggle: dimmed when off */
+#musicBtn.off { opacity: .45; }

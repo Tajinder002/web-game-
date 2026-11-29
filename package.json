@@ -8,7 +8,7 @@
     "test": "node test/multiplayer.test.js",
     "test:invite": "node test/invite.test.mjs",
     "test:external": "node test/external.test.mjs",
-    "test:3d": "node test/3d-scene.test.mjs && node test/3d-framing.test.mjs && node test/3d-runtime.test.mjs && node test/orbit.test.mjs && node test/preview.test.mjs && node test/perf.test.mjs",
+    "test:3d": "node test/3d-scene.test.mjs && node test/3d-framing.test.mjs && node test/3d-runtime.test.mjs && node test/orbit.test.mjs && node test/chase.test.mjs && node test/preview.test.mjs && node test/perf.test.mjs",
     "test:all": "npm test && npm run test:invite && npm run test:external && npm run test:3d"
   },
   "keywords": [

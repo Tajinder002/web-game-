@@ -449,6 +449,14 @@ export class Arena3D {
     // offset from the framing solution so auto-fit still works.
     this.orbitYaw = 0;
     this.orbitPitch = 0;
+    // 'tactical' = whole arena in view (default), 'chase' = PUBG/Free-Fire style
+    // camera riding behind your own critter.
+    this.mode = 'tactical';
+    this.chaseDist = 6.4;
+    this.chaseHeight = 2.9;
+    this.chasePos = new THREE.Vector3();
+    this.chaseLook = new THREE.Vector3();
+    this._chaseInit = false;
     this._orbitTarget = { yaw: 0, pitch: 0 };
     this.camDist = 26;
     this.baseCamPos = new THREE.Vector3();
@@ -557,6 +565,12 @@ export class Arena3D {
    * centre, so the whole play area stays visible while you look around.
    */
   look(dx, dy, sensitivity = 0.0032) {
+    if (this.mode === 'chase') {
+      // In chase mode, dragging swings the rig around you (like free-look).
+      this.chaseYawOffset = (this.chaseYawOffset || 0) - dx * sensitivity;
+      this.chasePitchOffset = Math.max(-0.5, Math.min(1.1, (this.chasePitchOffset || 0) + dy * sensitivity * 0.6));
+      return;
+    }
     this._orbitTarget.yaw -= dx * sensitivity;
     this._orbitTarget.pitch = Math.max(-0.55, Math.min(0.55, this._orbitTarget.pitch - dy * sensitivity));
   }
@@ -564,6 +578,70 @@ export class Arena3D {
   /** Snap the view back behind the default angle. */
   resetView() {
     this._orbitTarget = { yaw: 0, pitch: 0 };
+  }
+
+  /** 'chase' follows your critter from behind; 'tactical' shows the arena. */
+  setMode(mode) {
+    this.mode = mode === 'chase' ? 'chase' : 'tactical';
+    this._chaseInit = false;
+    if (this._meModel) this._meModel.visible = true;
+    if (this.mode === 'tactical') {
+      this.frameCamera();
+    } else {
+      this.updateAtmosphere();
+    }
+    return this.mode;
+  }
+
+  toggleMode() {
+    return this.setMode(this.mode === 'chase' ? 'tactical' : 'chase');
+  }
+
+  /**
+   * Chase camera: sits behind and above your critter, looking where you aim.
+   * Position is eased (never snapped) and pulled in when walls/furniture are in
+   * the way so the camera never ends up inside the picnic basket.
+   */
+  _applyChase(dt, me) {
+    if (!me) return;
+    // Follow the character's facing: the rig sits opposite it. (three's yaw is
+    // the negated sim angle because the ground plane uses z = sim.y.)
+    const yaw = -me.angle + (this.chaseYawOffset || 0);
+    const facing = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    // Facing +x (angle 0) -> behind means smaller x.
+    // Facing -x (angle π) -> behind means larger x.
+    // (The z sign follows the same negation so the rig sweeps correctly.)
+    // 9/s made a 180° turnaround take ~1.5s of visible drift, which read as a
+    // bug. 16/s swings round in ~0.25s while still hiding snapshot jitter.
+    const k = 1 - Math.exp(-16 * dt);
+
+    // Desired rig position: behind the character along its facing.
+    let dist = this.chaseDist;
+    // Keep the camera inside the arena bounds (with a margin).
+    const target = new THREE.Vector3(toX(me.x), 0.55, toZ(me.y));
+    // Camera sits opposite the facing direction => behind the character.
+    let desired = target.clone().addScaledVector(facing, -dist);
+    desired.y = this.chaseHeight + (this.chasePitchOffset || 0) * 2.2;
+
+    const inArena = (v) => Math.abs(v.x) < WORLD_HALF_X + 1.2 && Math.abs(v.z) < WORLD_HALF_Z + 1.2;
+    while (dist > 2.2 && !inArena(desired)) {
+      dist -= 0.5;
+      desired = target.clone().addScaledVector(facing, -dist);
+      desired.y = this.chaseHeight + (this.chasePitchOffset || 0) * 2.2;
+    }
+
+    if (!this._chaseInit) {
+      this.chasePos.copy(desired);
+      this.chaseLook.copy(target);
+      this._chaseInit = true;
+    } else {
+      this.chasePos.lerp(desired, k);
+      this.chaseLook.lerp(target, 1 - Math.exp(-14 * dt));
+    }
+
+    this.camBase.copy(this.chasePos);
+    if (this.sky) this.sky.position.copy(this.camBase);
+    this.updateAtmosphere();
   }
 
   /**
@@ -724,6 +802,11 @@ export class Arena3D {
       f.model.position.set(toX(f.x), 0, toZ(f.y));
       // Sim angle (0 = +x, y is down) -> three yaw (0 = +x, z is depth).
       f.model.rotation.y = -f.angle;
+
+      if (p.id === myId) {
+        this._me = { x: f.x, y: f.y, angle: f.angle, alive: p.alive };
+        this._meModel = f.model;
+      }
 
       const ud = f.model.userData;
       ud.aim.rotation.y = 0; // aim is baked into model yaw
@@ -997,7 +1080,11 @@ export class Arena3D {
 
     this._adaptQuality(dt);
     this._tickTexts(dt);
-    this._applyOrbit(dt);
+    if (this.mode === 'chase' && this._me) {
+      this._applyChase(dt, this._me);
+    } else {
+      this._applyOrbit(dt);
+    }
     this.trauma = Math.max(0, this.trauma - dt * 1.5);
     const shake = this.shakeEnabled ? this.trauma * this.trauma : 0;
     // Offset from the stored base pose — never from the current pose, or the
@@ -1007,7 +1094,12 @@ export class Arena3D {
       this.camBase.y + Math.sin(t * 0.06) * 0.22 * shake,
       this.camBase.z + Math.sin(t * 0.052) * 0.2 * shake,
     );
-    this.camera.lookAt(this.camTarget);
+    // In chase mode look at your critter; in tactical mode look at the arena.
+    this.camera.lookAt(this.mode === 'chase' ? this.chaseLook : this.camTarget);
+
+    // Hide your own model in chase mode (you'd be staring at the back of its
+    // head and it would block the view), like first-person does.
+    if (this._meModel) this._meModel.visible = this.mode !== 'chase';
 
     this.renderer.render(this.scene, this.camera);
   }
