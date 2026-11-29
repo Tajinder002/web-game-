@@ -1,10 +1,11 @@
-'use strict';
-/* Snack Attack! client — Canvas 2D renderer + input + funny juice.
+/* Snack Attack! client — 3D (three.js) renderer + netcode + funny juice.
  * Skills applied: input-systems (named actions, edge vs held),
  * game-feel (trauma shake, squash, particles, hit-stop),
  * camera-systems (fixed arena framing), audio-design (SFX variation),
  * game-ui-ux (responsive HUD, safe areas, focusable controls).
  */
+import { Arena3D } from './arena3d.js';
+
 const WORLD_W = 1280, WORLD_H = 720;
 const CHARACTERS = [
   { id: 'cat', emoji: '🐱', name: 'Cat', color: '#ff9f43' },
@@ -22,7 +23,6 @@ const PICKUP_TEXT = { heal: '+40 HP! ❤️', speed: 'ZOOMIES! ⚡', rapid: 'RAP
 // ------------------------------------------------------------- DOM helpers --
 const $ = (id) => document.getElementById(id);
 const lobbyEl = $('lobby'), gameEl = $('game'), canvas = $('gameCanvas');
-const ctx = canvas.getContext('2d');
 
 // ------------------------------------------------------------------- state --
 let socket = null;
@@ -37,12 +37,8 @@ let shakeEnabled = $('shakeToggle') ? $('shakeToggle').checked : true;
 
 const keys = new Set();
 const mouse = { x: WORLD_W / 2, y: WORLD_H / 2, down: false };
-const rendered = new Map();   // id -> smoothed {x,y}
-const particles = [];
-const floaters = [];
-const bubbles = new Map();    // playerId -> {text, until}
 let seenBullets = new Set();
-let trauma = 0, traumaT = 0, hitStopUntil = 0;
+let trauma = 0;
 let lastInputSent = 0;
 let touchMove = { x: 0, y: 0 }, touchAim = { x: 0, y: 0, active: false };
 let dashQueued = false;
@@ -126,6 +122,8 @@ function connect() {
     localStorage.setItem('sa_name', $('nameInput').value.trim());
     lobbyEl.classList.add('hidden');
     gameEl.classList.remove('hidden');
+    ensureArena(); // warm up WebGL before the first snapshot arrives
+    setTimeout(() => { if (arena) arena.resize(); }, 60);
     $('roomCode').textContent = code;
     $('bigCode').textContent = code;
     history.replaceState(null, '', `?room=${code}`);
@@ -211,7 +209,7 @@ $('againBtn').onclick = () => { ensureAudio(); sfx.click(); socket && socket.emi
 $('lobbyBtn').onclick = () => { ensureAudio(); sfx.click(); if (socket) socket.emit('leaveRoom'); location.search = ''; location.reload(); };
 $('leaveBtn').onclick = () => { if (socket) socket.emit('leaveRoom'); location.search = ''; location.reload(); };
 $('botsToggle2').onchange = (e) => socket && socket.emit('setBots', { enabled: e.target.checked });
-$('shakeToggle').onchange = (e) => { shakeEnabled = e.target.checked; };
+$('shakeToggle').onchange = (e) => { shakeEnabled = e.target.checked; if (arena) arena.setShake(shakeEnabled); };
 $('muteBtn').onclick = () => { muted = !muted; $('muteBtn').textContent = muted ? '🔇' : '🔊'; if (!muted) { ensureAudio(); sfx.click(); } };
 $('tauntBtn').onclick = () => { socket && socket.emit('taunt'); };
 $('copyBtn').onclick = async () => {
@@ -227,24 +225,28 @@ function toast(msg) {
 }
 
 // --------------------------------------------------------------------- fx --
+// Visual effects are delegated to the 3D arena; only HUD-side feedback
+// (kill feed, sounds, screen shake) stays here.
 function addTrauma(n) { if (shakeEnabled) trauma = Math.min(1, trauma + n); }
-function burst(x, y, n, colors, speed = 260, size = 5, emoji = null) {
-  for (let i = 0; i < n; i++) {
-    const a = rand(0, Math.PI * 2), v = rand(speed * 0.3, speed);
-    particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, life: rand(0.4, 0.9), max: 0.9, color: colors[i % colors.length], size: rand(size * 0.6, size * 1.4), emoji, grav: 500 });
-  }
+
+function burst(x, y, n, colors, speed = 260) {
+  if (!arena) return;
+  const hex = parseInt(String(colors[0]).replace('#', ''), 16);
+  arena.burst(x, y, n, hex, 2.2 + (speed / 260));
 }
 function confettiBurst() {
-  const colors = ['#ff6b9d', '#feca57', '#55efc4', '#74b9ff', '#a29bfe'];
-  for (let i = 0; i < 90; i++) {
-    particles.push({ x: rand(0, WORLD_W), y: rand(-40, -5), vx: rand(-60, 60), vy: rand(60, 200), life: rand(1.2, 2.2), max: 2.2, color: colors[i % colors.length], size: rand(4, 8), emoji: null, grav: 120 });
+  if (!arena) return;
+  const palette = [0xff6b9d, 0xfeca57, 0x55efc4, 0x74b9ff, 0xa29bfe];
+  for (let i = 0; i < 14; i++) {
+    arena.burst(rand(80, WORLD_W - 80), rand(60, WORLD_H - 60), 4, palette[i % palette.length], 4);
   }
 }
 function floater(x, y, text, color = '#fff') {
-  floaters.push({ x, y, text, life: 1.1, max: 1.1, color });
+  if (arena) arena.floatText(x, y, text, color);
 }
 function addKillFeed(text) {
   const feed = $('killFeed');
+  if (!feed) return;
   const div = document.createElement('div');
   div.className = 'kill-item'; div.textContent = text;
   feed.appendChild(div);
@@ -257,38 +259,42 @@ function handleFx(e) {
   const distToMe = (x, y) => me ? Math.hypot(x - me.x, y - me.y) : 9999;
   switch (e.type) {
     case 'hit': {
-      burst(e.x, e.y, 8, ['#feca57', '#ff9f43', '#fff'], 220, 4);
+      burst(e.x, e.y, 8, ['#feca57', '#ff9f43', '#fff'], 220);
       floater(e.x, e.y - 18, HIT_WORDS[Math.floor(Math.random() * HIT_WORDS.length)], '#ffe066');
       if (e.victimId === myId) { addTrauma(0.35); sfx.hit(); }
       else if (e.attackerId === myId) sfx.hit();
       break;
     }
     case 'kill': {
-      burst(e.x, e.y, 26, ['#ff6b9d', '#feca57', '#55efc4', '#74b9ff'], 340, 6);
+      burst(e.x, e.y, 26, ['#ff6b9d', '#feca57', '#55efc4', '#74b9ff'], 340);
       floater(e.x, e.y - 30, 'SPLAT! 💥', '#ff6b9d');
       addKillFeed(e.text);
-      if (e.victimId === myId || e.killerId === myId) { addTrauma(0.6); sfx.kill(); hitStopUntil = performance.now() + 55; }
+      if (e.victimId === myId || e.killerId === myId) {
+        addTrauma(0.6); sfx.kill();
+        if (arena) arena.punch(e.killerId === myId ? 1 : 0.7);
+      }
       else if (distToMe(e.x, e.y) < 500) sfx.kill();
       break;
     }
     case 'pickup': {
-      burst(e.x, e.y, 12, ['#55efc4', '#feca57', '#fff'], 200, 4);
+      burst(e.x, e.y, 12, ['#55efc4', '#feca57', '#fff'], 200);
       if (e.playerId === myId) { floater(e.x, e.y - 24, PICKUP_TEXT[e.puType] || 'YUM!', '#55efc4'); sfx.pickup(); }
       break;
     }
-    case 'splat': burst(e.x, e.y, 5, ['#feca57', '#ff9f43'], 140, 3); break;
-    case 'shieldPop': burst(e.x, e.y, 10, ['#74b9ff', '#fff'], 220, 4); floater(e.x, e.y - 20, 'POP! 🛡️', '#74b9ff'); break;
-    case 'dash': burst(e.x, e.y, 6, ['#dfe6e9', '#fff'], 120, 3); if (e.playerId === myId) sfx.dash(); break;
-    case 'respawn': burst(e.x, e.y, 10, ['#55efc4', '#fff'], 180, 4); break;
-    case 'powerupSpawn': burst(e.x, e.y, 6, ['#feca57', '#fff'], 120, 3); break;
+    case 'splat': burst(e.x, e.y, 5, ['#feca57'], 140); break;
+    case 'shieldPop': burst(e.x, e.y, 10, ['#74b9ff'], 220); floater(e.x, e.y - 20, 'POP! 🛡️', '#74b9ff'); break;
+    case 'dash': burst(e.x, e.y, 6, ['#dfe6e9'], 120); if (e.playerId === myId) sfx.dash(); break;
+    case 'respawn': burst(e.x, e.y, 10, ['#55efc4'], 180); break;
+    case 'powerupSpawn': burst(e.x, e.y, 6, ['#feca57'], 120); break;
     case 'taunt': {
-      bubbles.set(e.playerId, { text: e.text, until: performance.now() + 2200 });
+      const who = snapshot && snapshot.players.find(p => p.id === e.playerId);
+      if (who) floater(who.x, who.y - 46, e.text, '#ffffff');
       if (e.playerId === myId) sfx.taunt();
       break;
     }
     case 'matchStart':
-      particles.length = 0; floaters.length = 0; bubbles.clear(); seenBullets.clear();
-      rendered.clear(); trauma = 0; hitStopUntil = 0;
+      trauma = 0; seenBullets.clear();
+      if (arena) { arena.trauma = 0; if (arena.resetRound) arena.resetRound(); }
       $('killFeed').innerHTML = '';
       toast('🍔 FIGHT! First to 10 splats!'); sfx.pickup();
       break;
@@ -307,34 +313,20 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 // Keys/buttons can get stuck "held" if the player alt-tabs mid-press.
 window.addEventListener('blur', () => { keys.clear(); mouse.down = false; touchMove = { x: 0, y: 0 }; touchAim = { x: 0, y: 0, active: false }; });
-// Size the 1280x720 canvas buffer to the biggest 16:9 box that fits the stage,
-// so the drawing is never letterboxed and aim stays 1:1 with the cursor.
-function fitCanvas() {
-  const stage = $('stage');
-  if (!stage) return;
-  const availW = stage.clientWidth - 8;
-  const availH = stage.clientHeight - 8;
-  if (availW <= 0 || availH <= 0) return;
-  const scale = Math.min(availW / WORLD_W, availH / WORLD_H);
-  canvas.style.width = `${Math.floor(WORLD_W * scale)}px`;
-  canvas.style.height = `${Math.floor(WORLD_H * scale)}px`;
-}
-window.addEventListener('resize', fitCanvas);
-if (window.ResizeObserver) new ResizeObserver(fitCanvas).observe($('stage'));
-fitCanvas();
+// In 3D the renderer sizes the canvas itself; the canvas fills the stage.
+window.addEventListener('resize', () => { if (arena) arena.resize(); });
 
-function screenToWorld(clientX, clientY) {
-  const r = canvas.getBoundingClientRect();
-  const scale = r.width / WORLD_W;
-  return { x: (clientX - r.left) / scale, y: (clientY - r.top) / scale };
-}
+// Mouse aiming: raycast through the cursor onto the play plane, which gives
+// real 3D aim (screenToWorld lives in the 3D renderer section below).
 canvas.addEventListener('mousemove', (e) => {
   const p = screenToWorld(e.clientX, e.clientY);
-  mouse.x = p.x; mouse.y = p.y;
+  if (p) { mouse.x = p.x; mouse.y = p.y; }
 });
 canvas.addEventListener('mousedown', (e) => { ensureAudio(); if (e.button === 0) mouse.down = true; });
 window.addEventListener('mouseup', () => { mouse.down = false; });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+// Mouse aiming needs the pointer to stay inside the stage.
+canvas.addEventListener('mouseleave', () => { mouse.down = false; });
 
 function readMoveInput() {
   let mx = 0, my = 0;
@@ -388,198 +380,6 @@ function bindStick(el, onMove) {
 bindStick($('stickMove'), (x, y) => { touchMove = { x, y }; });
 bindStick($('stickAim'), (x, y, active) => { touchAim = { x, y, active: active && Math.hypot(x, y) > 0.2 }; });
 $('dashBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); dashQueued = true; });
-
-// ---------------------------------------------------------------- rendering -
-function drawBackground() {
-  // Picnic blanket checker + grass edge (cute, no assets needed).
-  const s = 64;
-  for (let y = 0; y < WORLD_H / s; y++) {
-    for (let x = 0; x < WORLD_W / s; x++) {
-      ctx.fillStyle = (x + y) % 2 ? '#ffd6e8' : '#ffeef5';
-      ctx.fillRect(x * s, y * s, s, s);
-    }
-  }
-  ctx.strokeStyle = '#ff6b9d'; ctx.lineWidth = 10;
-  ctx.strokeRect(5, 5, WORLD_W - 10, WORLD_H - 10);
-  // Scattered picnic dots.
-  ctx.font = '22px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  const dots = [[80, 200, '🧺'], [1200, 200, '🍓'], [80, 520, '🍋'], [1200, 520, '🍇'], [640, 640, '🧁'], [640, 80, '🍪']];
-  for (const [x, y, e] of dots) ctx.fillText(e, x, y);
-}
-
-function drawObstacle(o) {
-  ctx.fillStyle = '#fff';
-  ctx.strokeStyle = '#ffb3c9'; ctx.lineWidth = 3;
-  roundRect(o.x, o.y, o.w, o.h, 10); ctx.fill(); ctx.stroke();
-  ctx.font = `${Math.min(o.w, o.h) * 0.7}px serif`;
-  ctx.fillText(o.emoji, o.x + o.w / 2, o.y + o.h / 2);
-}
-function roundRect(x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
-}
-
-function drawPlayer(p, rp) {
-  if (!p.alive) return;
-  const blink = p.protected && Math.floor(performance.now() / 120) % 2 === 0;
-  ctx.save();
-  ctx.translate(rp.x, rp.y);
-  if (blink) ctx.globalAlpha = 0.45;
-
-  // Shadow.
-  ctx.fillStyle = 'rgba(0,0,0,.18)';
-  ctx.beginPath(); ctx.ellipse(0, 18, 20, 7, 0, 0, Math.PI * 2); ctx.fill();
-
-  // Squash & stretch (game-feel): hit = squashed, dash = stretched.
-  const sq = p.squash || 0;
-  const dashStretch = p.dashing ? 1.25 : 1;
-  ctx.scale(1 + sq * 0.25 - (dashStretch - 1) * 0.4, 1 - sq * 0.3 + (dashStretch - 1) * 0.6);
-
-  // Body.
-  ctx.fillStyle = p.color;
-  ctx.strokeStyle = '#3d2c29'; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  // Belly.
-  ctx.fillStyle = 'rgba(255,255,255,.75)';
-  ctx.beginPath(); ctx.ellipse(0, 8, 12, 9, 0, 0, Math.PI * 2); ctx.fill();
-
-  // Snack gun pointing at aim.
-  ctx.save();
-  ctx.rotate(p.angle);
-  ctx.font = '20px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(p.food, 30, 0);
-  ctx.restore();
-
-  // Face.
-  ctx.font = '26px serif';
-  ctx.fillText(p.emoji, 0, -2);
-
-  // Shield ring.
-  if (p.shield) {
-    ctx.strokeStyle = '#74b9ff'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.arc(0, 0, 28, 0, Math.PI * 2); ctx.stroke();
-  }
-  if (p.mega) { ctx.font = '16px serif'; ctx.fillText('🍔', 18, -20); }
-  ctx.restore();
-
-  // Name + HP bar.
-  ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';
-  ctx.fillStyle = '#3d2c29';
-  ctx.fillText(`${p.name}${p.isBot ? ' 🤖' : ''}`, rp.x, rp.y - 36);
-  const bw = 46;
-  ctx.fillStyle = '#fff'; ctx.fillRect(rp.x - bw / 2 - 1, rp.y - 32, bw + 2, 8);
-  ctx.fillStyle = p.hp > 35 ? '#55efc4' : '#ff6b6b';
-  ctx.fillRect(rp.x - bw / 2, rp.y - 31, bw * Math.max(0, p.hp) / 100, 6);
-
-  // Taunt bubble.
-  const bub = bubbles.get(p.id);
-  if (bub && performance.now() < bub.until) {
-    ctx.font = '13px sans-serif';
-    const w = ctx.measureText(bub.text).width + 16;
-    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#3d2c29'; ctx.lineWidth = 2;
-    roundRect(rp.x - w / 2, rp.y - 78, w, 24, 10); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#3d2c29'; ctx.fillText(bub.text, rp.x, rp.y - 66);
-  }
-}
-
-function drawBullet(b) {
-  ctx.save();
-  ctx.translate(b.x, b.y);
-  ctx.rotate(performance.now() / 130 + b.id);
-  ctx.font = `${b.mega ? 34 : 24}px serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(b.food, 0, 0);
-  ctx.restore();
-}
-
-function drawPowerup(pu) {
-  const bob = Math.sin(performance.now() / 300 + pu.id) * 4;
-  ctx.save();
-  ctx.translate(pu.x, pu.y + bob);
-  ctx.fillStyle = 'rgba(255,255,255,.9)';
-  ctx.strokeStyle = '#feca57'; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  ctx.font = '22px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(pu.emoji, 0, 1);
-  ctx.restore();
-}
-
-function render(dt) {
-  // Hit-stop (game-feel): brief local freeze on kills.
-  const frozen = performance.now() < hitStopUntil;
-  const gdt = frozen ? dt * 0.05 : dt;
-
-  // Trauma shake: offset = trauma^2 * summed sines (never random buzz).
-  trauma = Math.max(0, trauma - dt * 1.4);
-  const shake = trauma * trauma * (shakeEnabled ? 1 : 0);
-  traumaT += dt * 30;
-  const shX = 14 * shake * Math.sin(traumaT * 1.7);
-  const shY = 10 * shake * Math.sin(traumaT * 2.3);
-
-  ctx.save();
-  ctx.clearRect(0, 0, WORLD_W, WORLD_H);
-  ctx.translate(shX, shY);
-  drawBackground();
-
-  if (!snapshot) {
-    ctx.font = '28px sans-serif'; ctx.fillStyle = '#3d2c29'; ctx.textAlign = 'center';
-    ctx.fillText('Waiting for snacks… 🍔', WORLD_W / 2, WORLD_H / 2);
-    ctx.restore(); return;
-  }
-
-  for (const o of snapshot.obstacles) drawObstacle(o);
-  for (const pu of snapshot.powerups) drawPowerup(pu);
-
-  // Smooth entity positions toward server snapshots (frame-rate independent).
-  const k = 1 - Math.exp(-14 * gdt);
-  for (const p of snapshot.players) {
-    let rp = rendered.get(p.id);
-    if (!rp) { rp = { x: p.x, y: p.y }; rendered.set(p.id, rp); }
-    rp.x += (p.x - rp.x) * k; rp.y += (p.y - rp.y) * k;
-    drawPlayer(p, rp);
-  }
-
-  // Bullets + shoot sounds for new ones.
-  for (const b of snapshot.bullets) {
-    if (!seenBullets.has(b.id)) {
-      seenBullets.add(b.id);
-      const owner = snapshot.players.find(p => p.id === b.ownerId);
-      if (owner && owner.id === myId) sfx.shoot();
-      burst(b.x, b.y, 2, ['#fff'], 80, 2);
-    }
-    drawBullet(b);
-  }
-  if (seenBullets.size > 400) seenBullets.clear();
-
-  // Particles.
-  for (let i = particles.length - 1; i >= 0; i--) {
-    const pt = particles[i];
-    pt.life -= gdt;
-    if (pt.life <= 0) { particles.splice(i, 1); continue; }
-    pt.vy += (pt.grav || 0) * gdt;
-    pt.x += pt.vx * gdt; pt.y += pt.vy * gdt;
-    ctx.globalAlpha = Math.max(0, pt.life / pt.max);
-    ctx.fillStyle = pt.color;
-    ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 1;
-  }
-
-  // Floating texts.
-  ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center';
-  for (let i = floaters.length - 1; i >= 0; i--) {
-    const f = floaters[i];
-    f.life -= gdt; f.y -= 42 * gdt;
-    if (f.life <= 0) { floaters.splice(i, 1); continue; }
-    ctx.globalAlpha = Math.min(1, f.life / f.max * 1.5);
-    ctx.strokeStyle = '#3d2c29'; ctx.lineWidth = 4;
-    ctx.strokeText(f.text, f.x, f.y);
-    ctx.fillStyle = f.color; ctx.fillText(f.text, f.x, f.y);
-    ctx.globalAlpha = 1;
-  }
-  ctx.restore();
-  updateHud();
-}
-
 // --------------------------------------------------------------------- HUD --
 let lastHud = '';
 function updateHud() {
@@ -608,13 +408,81 @@ function updateHud() {
       `<span class="score-chip ${p.id === myId ? 'me' : ''} ${p.alive ? '' : 'dead'}">${p.emoji} ${escapeHtml(p.name)} ${p.score}</span>`).join('');
   }
 }
+// --------------------------------------------------------------- 3D renderer --
+// The heavy lifting lives in arena3d.js (three.js). This file keeps the netcode,
+// input and HUD and just drives the scene.
+let arena = null;
+function ensureArena() {
+  if (arena) return arena;
+  try {
+    arena = new Arena3D(canvas);
+    arena.setShake(shakeEnabled);
+    window.__arena = arena;
+  } catch (err) {
+    console.error('3D init failed:', err);
+    showWebGLProblem(err);
+  }
+  return arena;
+}
 
-// -------------------------------------------------------------------- loop --
+function showWebGLProblem(err) {
+  const stage = $('stage');
+  if (!stage || $('glFallback')) return;
+  const box = document.createElement('div');
+  box.id = 'glFallback';
+  box.className = 'gl-fallback';
+  box.innerHTML = `<b>😢 Your browser couldn't start 3D graphics.</b>
+    <p>Try Chrome/Firefox/Safari on a device with hardware acceleration on.</p>
+    <small>${escapeHtml(String(err && err.message || err))}</small>`;
+  stage.appendChild(box);
+}
+
+// Particles/floaters are owned by the 3D scene now; keep the arrays harmless.
+function burst3d(x, y, n, color, force) {
+  if (!arena) return;
+  const cols = Array.isArray(color) ? color : [color];
+  const hex = cols.map(c => (typeof c === 'string' ? parseInt(c.replace('#', ''), 16) : c))[0];
+  arena.burst(x, y, n, hex, force);
+}
+
+// Map the 2D fx palette to three colours.
+const FX_COLOR = { hit: 0xffe066, kill: 0xff6b9d, pickup: 0x55efc4, shield: 0x74b9ff, splat: 0xff9f43, dash: 0xdfe6e9 };
+const FX_LABEL = { hit: ['BOOP!', 'SPLAT!', 'YUM!', 'OUCH!', 'BONK!', 'POW!'], kill: 'SPLAT! 💥', shield: 'POP! 🛡️' };
+
+function screenToWorld(clientX, clientY) {
+  if (arena) {
+    const hit = arena.pickAim(clientX, clientY);
+    // Ignore hits outside the arena (the ray always meets the infinite plane,
+    // so clamp instead of letting the camera aim at empty grass).
+    if (hit && hit.x > -60 && hit.x < WORLD_W + 60 && hit.y > -60 && hit.y < WORLD_H + 60) return hit;
+    if (hit) {
+      return {
+        x: Math.max(0, Math.min(WORLD_W, hit.x)),
+        y: Math.max(0, Math.min(WORLD_H, hit.y)),
+      };
+    }
+  }
+  return { x: WORLD_W / 2, y: WORLD_H / 2 };
+}
+
+// One render loop for the whole client: in 3D the renderer has its own
+// setAnimationLoop, so this only pushes server state + refreshes the HUD.
 let lastT = performance.now();
+let reducedFxUntil = 0;
 function loop(t) {
   const dt = Math.min(0.05, (t - lastT) / 1000);
   lastT = t;
-  if (!gameEl.classList.contains('hidden')) render(dt);
+  const inGame = !gameEl.classList.contains('hidden');
+  if (inGame && snapshot) {
+    if (!arena) ensureArena();
+    if (arena) {
+      if (snapshot.obstacles) arena.setObstacles(snapshot.obstacles);
+      arena.trauma = Math.max(arena.trauma, shakeEnabled ? trauma : 0);
+      trauma = 0;
+      arena.sync(snapshot, myId, dt);
+      updateHud();
+    }
+  }
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

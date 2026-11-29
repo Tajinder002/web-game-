@@ -237,6 +237,8 @@ function broadcastSnapshot(room) {
     players: [...room.players.values()].map(publicPlayer),
     bullets: room.bullets.map(b => ({
       id: b.id, x: Math.round(b.x), y: Math.round(b.y),
+      // Velocity lets the 3D client orient food models along their flight path.
+      vx: Math.round(b.vx), vy: Math.round(b.vy),
       food: b.food, mega: b.mega, ownerId: b.ownerId,
     })),
     powerups: room.powerups.map(p => ({ id: p.id, type: p.type, emoji: POWERUP_EMOJI[p.type], x: Math.round(p.x), y: Math.round(p.y) })),
@@ -557,6 +559,11 @@ const io = new Server(server, {
 });
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
+// Serve three.js from node_modules so the client never depends on a CDN
+// (sandboxed/preview browsers can only reach our own origin).
+const THREE_DIR = path.join(__dirname, '..', 'node_modules', 'three');
+app.use('/vendor/three/build', express.static(path.join(THREE_DIR, 'build')));
+app.use('/vendor/three/addons', express.static(path.join(THREE_DIR, 'examples', 'jsm')));
 app.get('/health', (_req, res) => res.json({ ok: true, rooms: rooms.size, players: [...rooms.values()].reduce((n, r) => n + r.players.size, 0) }));
 
 // ---------------------------------------------------------------- sockets --

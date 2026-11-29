@@ -1,0 +1,776 @@
+/**
+ * Snack Attack! — 3D arena layer (three.js r187)
+ * Skills: threejs-scene-setup (renderer/camera/loop), threejs-materials-lighting
+ * (toon materials, hemisphere + key light, fitted shadow camera).
+ *
+ * Conventions
+ *  - The authoritative sim is 2D: x right, y down, 1280x720 world units.
+ *  - Convert with world3(vx, vy) -> (X, y, Z) so "up" stays +Y in three.
+ *  - Everything visual is procedural geometry: no textures or models to load,
+ *    which keeps the game instant-loading and works offline.
+ */
+import * as THREE from 'three';
+
+export const W = 1280, H = 720, S = 0.02; // sim px -> world units
+export const WORLD_HALF_X = (W * S) / 2;
+export const WORLD_HALF_Z = (H * S) / 2;
+
+export const toX = (px) => px * S - WORLD_HALF_X;
+export const toZ = (py) => py * S - WORLD_HALF_Z;
+
+// --------------------------------------------------------------- utilities --
+const CUTE_PALETTE = {
+  table: 0xffc9d9, tableEdge: 0xff9fbb, leg: 0xd98ca6,
+  fridge: 0xdff4ff, fridgeEdge: 0x9fd8ff, basket: 0xe8b464,
+  grass: 0x9fe0a0, blanketA: 0xffd6e8, blanketB: 0xffeeee,
+  syrup: 0xbf6b3f,
+};
+
+/** Cute toon material: banded shading + soft rim reads well at this scale. */
+function toon(color, opts = {}) {
+  return new THREE.MeshToonMaterial({ color, ...opts });
+}
+
+/** Build the little 4-face emoji-ish canvas texture used for food & faces. */
+const FACE_CACHE = new Map();
+export function faceTexture(emoji, bg = null) {
+  const key = `${emoji}|${bg || ''}`;
+  if (FACE_CACHE.has(key)) return FACE_CACHE.get(key);
+  FACE_CACHE.set(key, _buildFaceTexture(emoji, bg));
+  return FACE_CACHE.get(key);
+}
+
+function _buildFaceTexture(emoji, bg = null) {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  if (bg) {
+    ctx.fillStyle = bg;
+    ctx.beginPath(); ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.font = `${size * 0.72}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(emoji, size / 2, size * 0.54);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** Sky gradient as a big inverted sphere (cheap, no HDR needed). */
+export function makeSky() {
+  // Radius only has to clear the far plane's interesting range; the sphere
+  // follows the camera, so the arena can never poke through it.
+  const geo = new THREE.SphereGeometry(180, 32, 16);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      top: { value: new THREE.Color(0xffd9ec) },
+      mid: { value: new THREE.Color(0xfff3d0) },
+      bottom: { value: new THREE.Color(0xc9f2dc) },
+    },
+    vertexShader: `
+      varying vec3 vPos;
+      void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: `
+      uniform vec3 top, mid, bottom;
+      varying vec3 vPos;
+      void main() {
+        float h = normalize(vPos).y * 0.5 + 0.5;
+        vec3 c = h < 0.5 ? mix(bottom, mid, h * 2.0) : mix(mid, top, (h - 0.5) * 2.0);
+        gl_FragColor = vec4(c, 1.0);
+      }
+    `,
+  });
+  return new THREE.Mesh(geo, mat);
+}
+
+/** Picnic blanket floor: checkerboard generated to a canvas texture. */
+export function makeFloor() {
+  const size = 512, cells = 8;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  for (let y = 0; y < cells; y++) {
+    for (let x = 0; x < cells; x++) {
+      ctx.fillStyle = (x + y) % 2 ? '#ffd6e8' : '#fff3f6';
+      ctx.fillRect(x * (size / cells), y * (size / cells), size / cells, size / cells);
+    }
+  }
+  // faint stitching lines
+  ctx.strokeStyle = 'rgba(255,107,157,.25)';
+  ctx.lineWidth = 2;
+  for (let i = 1; i < cells; i++) {
+    ctx.beginPath(); ctx.moveTo(i * size / cells, 0); ctx.lineTo(i * size / cells, size); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i * size / cells); ctx.lineTo(size, i * size / cells); ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.anisotropy = 4;
+
+  const group = new THREE.Group();
+  // Grass apron around the blanket so the arena doesn't float in the void.
+  const grass = new THREE.Mesh(
+    new THREE.BoxGeometry(W * S + 9, 0.7, H * S + 9),
+    toon(CUTE_PALETTE.grass),
+  );
+  grass.position.y = -0.42;
+  grass.receiveShadow = true;
+  group.add(grass);
+
+  const blanket = new THREE.Mesh(
+    new THREE.BoxGeometry(W * S + 2.4, 0.24, H * S + 2.4),
+    new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, metalness: 0 }),
+  );
+  blanket.position.y = -0.06;
+  blanket.receiveShadow = true;
+  group.add(blanket);
+
+  // Rounded pink border around the play area (reads as the arena edge).
+  const borderMat = toon(CUTE_PALETTE.blanketA);
+  const bh = 0.35, bt = 0.22;
+  const long = new THREE.BoxGeometry(W * S + bt * 2, bh, bt);
+  const short = new THREE.BoxGeometry(bt, bh, H * S + bt * 2);
+  const edges = [
+    [long, 0, -WORLD_HALF_Z - bt / 2], [long, 0, WORLD_HALF_Z + bt / 2],
+    [short, -WORLD_HALF_X - bt / 2, 0], [short, WORLD_HALF_X + bt / 2, 0],
+  ];
+  for (const [geo, x, z] of edges) {
+    const m = new THREE.Mesh(geo, borderMat);
+    m.position.set(x, bh / 2, z);
+    m.castShadow = true; m.receiveShadow = true;
+    group.add(m);
+  }
+  return group;
+}
+
+// ---------------------------------------------------------------- the snack --
+/** Tiny procedural picnic prop for each obstacle type. */
+export function buildObstacle(o) {
+  const g = new THREE.Group();
+  const w = o.w * S, d = o.h * S;
+
+  if (o.label === 'picnic') {
+    // Woven basket with a handle + a baguette poking out.
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, 0.75, d), toon(CUTE_PALETTE.basket));
+    body.position.y = 0.38; body.castShadow = true; body.receiveShadow = true;
+    g.add(body);
+    const rim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.1, d + 0.08), toon(0xc98f3f));
+    rim.position.y = 0.78; rim.castShadow = true;
+    g.add(rim);
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(w * 0.45, 0.045, 8, 24, Math.PI), toon(0xb87a33));
+    handle.position.y = 0.8; handle.rotation.y = Math.PI / 2;
+    handle.castShadow = true;
+    g.add(handle);
+    const bread = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.42, 4, 8), toon(0xe8b464));
+    bread.position.set(-w * 0.15, 1.0, 0); bread.rotation.z = 0.5; bread.castShadow = true;
+    g.add(bread);
+  } else if (o.label === 'table') {
+    // Low picnic table: tabletop + two benches.
+    const top = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, d), toon(CUTE_PALETTE.table));
+    top.position.y = 0.62; top.castShadow = true; top.receiveShadow = true;
+    g.add(top);
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, 0.1, d * 0.6), toon(CUTE_PALETTE.tableEdge));
+    apron.position.y = 0.53; g.add(apron);
+    for (const sx of [-1, 1]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.6, 0.09), toon(CUTE_PALETTE.leg));
+      leg.position.set(sx * (w / 2 - 0.12), 0.3, 0); leg.castShadow = true;
+      g.add(leg);
+    }
+  } else {
+    // Fridge: tall white box with a blue door seam and a treat on top.
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, 1.5, d), toon(CUTE_PALETTE.fridge));
+    body.position.y = 0.75; body.castShadow = true; body.receiveShadow = true;
+    g.add(body);
+    const seam = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 0.04, d * 0.92), toon(CUTE_PALETTE.fridgeEdge));
+    seam.position.y = 0.98; g.add(seam);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.36, 8), toon(0x8fb8d8));
+    handle.position.set(w * 0.32, 0.82, d / 2 + 0.02);
+    g.add(handle);
+    const magnet = new THREE.Mesh(
+      new THREE.SphereGeometry(0.1, 12, 10),
+      new THREE.MeshBasicMaterial({ map: faceTexture('🍩') }),
+    );
+    magnet.position.set(-w * 0.2, 1.15, d / 2 + 0.03);
+    g.add(magnet);
+  }
+  g.position.set(toX(o.x + o.w / 2), 0, toZ(o.y + o.h / 2));
+  return g;
+}
+
+/** A chunky cute critter: body sphere, ears, eyes, feet + snack it carries. */
+export function buildFighter({ color, emoji, food, name, isBot, isMe }) {
+  const root = new THREE.Group();
+  const body = new THREE.Group();      // squashes/stretches, tumbles on death
+  root.add(body);
+
+  const skin = toon(color);
+  const skinDark = toon(new THREE.Color(color).multiplyScalar(0.82).getHex());
+
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 18), skin);
+  torso.position.y = 0.46;
+  torso.scale.set(1, 0.94, 0.95);
+  torso.castShadow = true;
+  body.add(torso);
+
+  // Belly patch.
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.24, 18, 14), toon(0xfff6ef));
+  belly.position.set(0, 0.4, 0.3); belly.scale.set(1, 0.9, 0.45);
+  body.add(belly);
+
+  // Ears (two small spheres) — instantly reads as a critter.
+  for (const sx of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 10), skinDark);
+    ear.position.set(sx * 0.22, 0.82, -0.02);
+    ear.castShadow = true;
+    body.add(ear);
+  }
+
+  // Feet.
+  for (const sx of [-1, 1]) {
+    const foot = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), skinDark);
+    foot.position.set(sx * 0.19, 0.07, 0.04);
+    foot.scale.set(1, 0.7, 1.25);
+    foot.castShadow = true;
+    body.add(foot);
+  }
+
+  // Face: emoji on a floating billboard-ish plate facing +Z.
+  const faceMat = new THREE.MeshBasicMaterial({
+    map: faceTexture(emoji, '#fffaf4'),
+    transparent: true,
+    depthWrite: false,
+  });
+  const face = new THREE.Mesh(new THREE.CircleGeometry(0.3, 24), faceMat);
+  face.position.set(0, 0.5, 0.395);
+  body.add(face);
+
+  // Held snack: sticks out along +X, parented to the aiming group.
+  const aim = new THREE.Group();
+  aim.position.set(0, 0.5, 0);
+  body.add(aim);
+  const snack = new THREE.Mesh(
+    new THREE.BoxGeometry(0.34, 0.34, 0.34),
+    new THREE.MeshBasicMaterial({ map: faceTexture(food) }),
+  );
+  snack.position.set(0.46, 0, 0);
+  snack.castShadow = true;
+  aim.add(snack);
+
+  // Name tag (canvas sprite, always faces camera).
+  const tag = makeNameSprite(name, isBot, isMe);
+  tag.position.set(0, 1.14, 0);
+  root.add(tag);
+
+  // Shield bubble, hidden unless the powerup is active.
+  const shield = new THREE.Mesh(
+    new THREE.SphereGeometry(0.62, 20, 14),
+    new THREE.MeshBasicMaterial({ color: 0x74b9ff, transparent: true, opacity: 0.22, depthWrite: false }),
+  );
+  shield.position.y = 0.52;
+  shield.visible = false;
+  root.add(shield);
+
+  // Ground ring so you always know which critter is you.
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.42, 0.5, 28),
+    new THREE.MeshBasicMaterial({ color: isMe ? 0xff3f86 : 0xffffff, transparent: true, opacity: isMe ? 0.95 : 0.35 }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.02;
+  root.add(ring);
+
+  // Aim laser: thin flat quad from the snack outward (helps aiming in 3D).
+  const laser = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ color: 0xff6b9d, transparent: true, opacity: 0.25, depthWrite: false }),
+  );
+  laser.rotation.x = -Math.PI / 2;
+  laser.position.y = 0.02;
+  laser.visible = isMe;
+  root.add(laser);
+
+  root.userData = { body, aim, shield, tag, ring, laser, torso };
+  return root;
+}
+
+function makeNameSprite(name, isBot, isMe) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.font = 'bold 56px "Comic Sans MS","Segoe UI",system-ui,sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const label = `${name}${isBot ? ' 🤖' : ''}`;
+  const w = Math.min(500, ctx.measureText(label).width + 44);
+  ctx.fillStyle = isMe ? 'rgba(255,63,134,.92)' : 'rgba(61,44,41,.72)';
+  const r = 34;
+  ctx.beginPath();
+  ctx.moveTo(256 - w / 2 + r, 24);
+  ctx.arcTo(256 + w / 2, 24, 256 + w / 2, 104, r);
+  ctx.arcTo(256 + w / 2, 104, 256 - w / 2, 104, r);
+  ctx.arcTo(256 - w / 2, 104, 256 - w / 2, 24, r);
+  ctx.arcTo(256 - w / 2, 24, 256 + w / 2, 24, r);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.fillText(label, 256, 66);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  sprite.scale.set(1.9, 0.48, 1);
+  return sprite;
+}
+
+// ------------------------------------------------------------------- public --
+export class Arena3D {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.fighters = new Map();
+    this.projectiles = new Map();
+    this.powerups = new Map();
+    this.particles = [];
+    this.trauma = 0;
+    this.punchT = 0;
+    this.punchAmp = 0;
+    this._baseFov = 46;
+    this.shakeEnabled = true;
+    // THREE.Clock is deprecated since r183 — Timer handles tab-visibility gaps.
+    this.timer = new THREE.Timer();
+    this.timer.connect(document);
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    this.renderer = renderer;
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0xffe6f0, 34, 74); // refined by updateAtmosphere()
+    this.sky = makeSky();
+    scene.add(this.sky);
+    scene.add(makeFloor());
+    this.scene = scene;
+
+    // Camera: high-angle 3/4 view, like a cute tabletop diorama.
+    this.camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.1, 400);
+    this.camTarget = new THREE.Vector3(0, 0.35, 0);
+    this.camPitch = 58 * Math.PI / 180; // above the horizon: high angle, still 3D
+    this.camDist = 26;
+    this.baseCamPos = new THREE.Vector3();
+    this.camBase = new THREE.Vector3(); // un-shaken pose
+    this._cornerPts = [];
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      this._cornerPts.push(new THREE.Vector3(sx * WORLD_HALF_X, 0, sz * WORLD_HALF_Z));
+      this._cornerPts.push(new THREE.Vector3(sx * WORLD_HALF_X, 1.2, sz * WORLD_HALF_Z)); // obstacle height
+    }
+    this.frameCamera();
+
+    // Lighting: hemisphere fill + warm key with fitted shadows + cool rim.
+    scene.add(new THREE.HemisphereLight(0xfff0f5, 0x9fe0a0, 1.5));
+    const key = new THREE.DirectionalLight(0xfff4e0, 2.6);
+    key.position.set(7, 14, 8);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    const sc = key.shadow.camera;
+    sc.near = 1; sc.far = 46;
+    sc.left = -16; sc.right = 16; sc.top = 12; sc.bottom = -12;
+    key.shadow.bias = -0.0008;
+    key.shadow.normalBias = 0.02;
+    scene.add(key);
+    scene.add(key.target);
+
+    const rim = new THREE.DirectionalLight(0xbfd8ff, 0.9);
+    rim.position.set(-9, 6, -10);
+    scene.add(rim);
+
+    // Shared geometries/materials for thrown snacks (cheap to instance).
+    this.projectileGeo = new THREE.BoxGeometry(0.34, 0.34, 0.34);
+    this.particleGeo = new THREE.SphereGeometry(0.09, 8, 6);
+    this.snackMats = new Map();
+
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    if (window.ResizeObserver) new ResizeObserver(() => this.resize()).observe(canvas.parentElement || canvas);
+
+    renderer.setAnimationLoop(() => this.frame());
+    window.__arena = this; // handy for debugging / smoke tests
+  }
+
+  resize() {
+    const parent = this.canvas.parentElement;
+    const w = Math.max(1, parent ? parent.clientWidth : window.innerWidth);
+    const h = Math.max(1, parent ? parent.clientHeight : window.innerHeight);
+    this.renderer.setSize(w, h, false);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+    this.camera.aspect = w / h;
+    // On narrow/portrait screens widen the FOV instead of backing away: pulling
+    // the camera back would push the arena beyond the fog wall.
+    const aspect = w / h;
+    this.camera.fov = aspect >= 1.6 ? 46 : aspect >= 1.1 ? 56 : 70;
+    this._baseFov = this.camera.fov;
+    this.camera.updateProjectionMatrix();
+    this.frameCamera();
+    this.updateAtmosphere();
+  }
+
+  /**
+   * Pull the camera back along its fixed pitch until every arena corner is
+   * inside the frustum (with a little breathing room). This replaces magic
+   * camera constants — they get the framing wrong on other aspect ratios and
+   * crop the corners of the play area.
+   */
+  frameCamera() {
+    const cam = this.camera;
+    cam.updateProjectionMatrix();
+    const tanV = Math.tan((cam.fov * Math.PI / 180) / 2);
+    const tanH = tanV * cam.aspect;
+    const dir = new THREE.Vector3(0, Math.sin(this.camPitch), Math.cos(this.camPitch));
+    const MARGIN = 0.94; // use 94% of the frustum, leaving a small border
+
+    const UP = new THREE.Vector3(0, 1, 0);
+    const F = new THREE.Vector3(), R = new THREE.Vector3(), U = new THREE.Vector3(), d = new THREE.Vector3();
+    const needed = (dist) => {
+      const pos = this.camTarget.clone().addScaledVector(dir, dist);
+      F.copy(this.camTarget).sub(pos).normalize();  // view direction
+      R.copy(F).cross(UP).normalize();              // camera right = view x up
+      U.copy(R).cross(F).normalize();               // camera up    = right x view
+      let worst = 0;
+      for (const p of this._cornerPts) {
+        d.copy(p).sub(pos);
+        const depth = d.dot(F);
+        if (depth <= 0.01) return Infinity;
+        worst = Math.max(worst, Math.abs(d.dot(R)) / depth / tanH, Math.abs(d.dot(U)) / depth / tanV);
+      }
+      return worst;
+    };
+
+    let lo = 6, hi = 90;
+    for (let i = 0; i < 32; i++) {
+      const mid = (lo + hi) / 2;
+      if (needed(mid) > MARGIN) lo = mid; else hi = mid;
+    }
+    this.camDist = hi;
+    this.baseCamPos.copy(this.camTarget).addScaledVector(dir, this.camDist);
+    this.camBase.copy(this.baseCamPos);
+    cam.position.copy(this.baseCamPos);
+    cam.lookAt(this.camTarget);
+    cam.updateMatrixWorld();
+  }
+
+  /** Height above the floor where shots are aimed (lets aim converge nicely). */
+  get aimHeight() { return 0.55; }
+
+  /**
+   * Fog is tied to the solved camera distance: on a wide screen the camera sits
+   * ~21 units away, on a phone it may sit ~30. Fixed fog constants would either
+   * wash out the scene or swallow it whole, so derive them here.
+   */
+  updateAtmosphere() {
+    const d = this.camDist;
+    this.scene.fog = new THREE.Fog(0xffe6f0, d * 1.35, d * 2.9);
+    if (this.sky) this.sky.position.copy(this.camera.position);
+  }
+
+  setShake(on) { this.shakeEnabled = on; }
+
+  /** Brief FOV punch — the 3D stand-in for hit-stop, felt on every splat. */
+  punch(strength = 1) {
+    this.punchT = 0;
+    this.punchAmp = strength;
+  }
+
+  /** Wipe transient visuals at the start of a new match. */
+  resetRound() {
+    this.trauma = 0;
+    for (const p of this.particles) {
+      this.scene.remove(p.mesh);
+      if (p.noGrav) {
+        if (p.mesh.material.map) p.mesh.material.map.dispose();
+        p.mesh.material.dispose();
+      } else {
+        p.mesh.material.dispose();
+      }
+    }
+    this.particles.length = 0;
+  }
+  addTrauma(n) { this.trauma = Math.min(1, this.trauma + n); }
+  _snackMat(food) {
+    if (!this.snackMats.has(food)) {
+      this.snackMats.set(food, new THREE.MeshBasicMaterial({ map: faceTexture(food) }));
+    }
+    return this.snackMats.get(food);
+  }
+
+  /** Screen pixel -> arena sim coords, for mouse aiming. */
+  pickAim(clientX, clientY) {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - r.left) / r.width) * 2 - 1,
+      -((clientY - r.top) / r.height) * 2 + 1,
+    );
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    // Aim plane sits at the height food is thrown from, so the crosshair and
+    // the actual projectile path agree.
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.aimHeight);
+    const hit = new THREE.Vector3();
+    if (!ray.ray.intersectPlane(plane, hit)) return null;
+    return { x: (hit.x + WORLD_HALF_X) / S, y: (hit.z + WORLD_HALF_Z) / S };
+  }
+
+  /** Build (or rebuild) arena props from the server's obstacle list. */
+  setObstacles(list) {
+    if (this._obstaclesBuilt) return;
+    this._obstaclesBuilt = true;
+    for (const o of list) this.scene.add(buildObstacle(o));
+  }
+
+  sync({ players, bullets, powerups }, myId, dt) {
+    // --- fighters ---------------------------------------------------------
+    const seen = new Set();
+    for (const p of players) {
+      seen.add(p.id);
+      let f = this.fighters.get(p.id);
+      if (!f) {
+        const model = buildFighter({
+          color: p.color, emoji: p.emoji, food: p.food,
+          name: p.name, isBot: p.isBot, isMe: p.id === myId,
+        });
+        model.position.set(toX(p.x), 0, toZ(p.y));
+        this.scene.add(model);
+        f = { model, x: p.x, y: p.y, angle: p.angle, deadAt: 0 };
+        this.fighters.set(p.id, f);
+      }
+      // Frame-rate independent smoothing (same curve as the 2D client).
+      const k = 1 - Math.exp(-16 * dt);
+      f.x += (p.x - f.x) * k;
+      f.y += (p.y - f.y) * k;
+
+      // Shortest-arc angle lerp so critters don't spin the long way round.
+      let da = p.angle - f.angle;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      f.angle += da * (1 - Math.exp(-20 * dt));
+
+      f.model.position.set(toX(f.x), 0, toZ(f.y));
+      // Sim angle (0 = +x, y is down) -> three yaw (0 = +x, z is depth).
+      f.model.rotation.y = -f.angle;
+
+      const ud = f.model.userData;
+      ud.aim.rotation.y = 0; // aim is baked into model yaw
+      ud.shield.visible = !!p.shield;
+      ud.shield.scale.setScalar(1 + Math.sin(performance.now() / 220) * 0.03);
+      ud.tag.visible = p.alive;
+
+      // Squash & stretch: hits squish, dashes stretch along travel (game-feel).
+      const sq = p.squash || 0;
+      const breathe = 1 + Math.sin(performance.now() / 420 + f.x) * 0.015;
+      const stretch = p.dashing ? 1.22 : 1;
+      ud.body.scale.set(
+        (1 + sq * 0.35) / stretch * breathe,
+        (1 - sq * 0.3) * stretch * breathe,
+        (1 + sq * 0.35) / stretch * breathe,
+      );
+
+      // Death: topple over and sink, then vanish; respawn pops back up.
+      if (!p.alive) {
+        ud.body.rotation.z = Math.min(Math.PI / 2, ud.body.rotation.z + dt * 6);
+        ud.body.position.y = Math.max(-0.35, ud.body.position.y - dt * 0.9);
+        ud.tag.visible = false;
+      } else {
+        ud.body.rotation.z = Math.max(0, ud.body.rotation.z - dt * 8);
+        ud.body.position.y += (0 - ud.body.position.y) * (1 - Math.exp(-10 * dt));
+      }
+
+      // Spawn blink: flicker opacity-free by bobbing lightly.
+      if (p.protected) {
+        f.model.position.y = Math.abs(Math.sin(performance.now() / 160)) * 0.06;
+      } else {
+        f.model.position.y += (0 - f.model.position.y) * (1 - Math.exp(-12 * dt));
+      }
+
+      // Me: aim laser + ground ring pulse.
+      if (p.id === myId) {
+        ud.ring.material.opacity = 0.65 + Math.sin(performance.now() / 200) * 0.3;
+        // Plane is rotated flat; its local X runs along the model's +X (aim).
+        const len = 6;
+        ud.laser.scale.set(len, 0.055, 1);
+        ud.laser.position.set(0.5 + len / 2, 0.02, 0);
+      }
+    }
+    for (const [id, f] of this.fighters) {
+      if (!seen.has(id)) {
+        this.scene.remove(f.model);
+        this.fighters.delete(id);
+      }
+    }
+
+    // --- thrown snacks ----------------------------------------------------
+    const seenB = new Set();
+    for (const b of bullets) {
+      seenB.add(b.id);
+      let m = this.projectiles.get(b.id);
+      if (!m) {
+        m = new THREE.Mesh(this.projectileGeo, this._snackMat(b.food));
+        if (b.mega) m.scale.setScalar(1.7);
+        m.castShadow = true;
+        this.scene.add(m);
+        this.projectiles.set(b.id, m);
+      }
+      // Bullets are fast; snap them and orient along the flight path.
+      m.position.set(toX(b.x), this.aimHeight, toZ(b.y));
+      // Tumble from the id so each snack spins differently, bounded per frame.
+      const t = performance.now() / 1000 + b.id;
+      m.rotation.set(t * 7, t * 9, t * 5);
+    }
+    for (const [id, m] of this.projectiles) {
+      if (!seenB.has(id)) {
+        this.scene.remove(m);
+        this.projectiles.delete(id); // geometry + material are shared, keep them
+      }
+    }
+
+    // --- powerups ---------------------------------------------------------
+    const seenP = new Set();
+    for (const p of powerups) {
+      seenP.add(p.id);
+      let g = this.powerups.get(p.id);
+      if (!g) {
+        g = new THREE.Group();
+        const bubble = new THREE.Mesh(
+          new THREE.SphereGeometry(0.3, 18, 14),
+          new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 }),
+        );
+        g.add(bubble);
+        const icon = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.42, 0.42),
+          new THREE.MeshBasicMaterial({ map: faceTexture(p.emoji), transparent: true, depthWrite: false }),
+        );
+        g.add(icon);
+        const glow = new THREE.PointLight(0xfff0a0, 1.2, 2.2);
+        g.add(glow);
+        this.scene.add(g);
+        this.powerups.set(p.id, g);
+      }
+      g.position.set(toX(p.x), 0.45 + Math.sin(performance.now() / 320 + p.id) * 0.08, toZ(p.y));
+      g.rotation.y += dt * 1.2;
+    }
+    for (const [id, g] of this.powerups) {
+      if (!seenP.has(id)) {
+        this.scene.remove(g);
+        g.traverse((o) => {
+          if (o.geometry) o.geometry.dispose();
+          if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); }
+        });
+        this.powerups.delete(id);
+      }
+    }
+  }
+
+  /** Emoji confetti burst in 3D at sim coords. */
+  burst(x, y, count = 12, color = 0xff6b9d, force = 3) {
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(
+        this.particleGeo,
+        new THREE.MeshBasicMaterial({ color: i % 3 === 0 ? 0xffffff : color }),
+      );
+      mesh.position.set(toX(x), 0.5, toZ(y));
+      mesh.scale.setScalar(0.8 + Math.random());
+      this.scene.add(mesh);
+      this.particles.push({
+        mesh,
+        vx: (Math.random() - 0.5) * force,
+        vy: Math.random() * force * 0.9 + 1.2,
+        vz: (Math.random() - 0.5) * force,
+        life: 0.55 + Math.random() * 0.4,
+        max: 1,
+      });
+    }
+  }
+
+  /** Rising, fading combat text ("SPLAT!", "+40 HP") as a billboard sprite. */
+  floatText(x, y, text, color = '#ffffff') {
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.font = 'bold 74px "Comic Sans MS","Segoe UI",system-ui,sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 12; ctx.strokeStyle = 'rgba(61,44,41,.9)';
+    ctx.strokeText(text, 256, 64);
+    ctx.fillStyle = color;
+    ctx.fillText(text, 256, 64);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    sprite.scale.set(2.4, 0.6, 1);
+    sprite.position.set(toX(x), 1.5, toZ(y));
+    this.scene.add(sprite);
+    this.particles.push({ mesh: sprite, vx: 0, vy: 2.6, vz: 0, life: 1.1, max: 1.1, noGrav: true, fade: true });
+  }
+
+  frame() {
+    this.timer.update();
+    // Clamp stalls and negative deltas (e.g. returning from a hidden tab).
+    const dt = Math.min(Math.max(this.timer.getDelta(), 0), 0.05);
+    if (this.sky) this.sky.position.copy(this.camera.position);
+    const t = performance.now();
+
+    // Particles.
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      if (p.noGrav) {
+        p.mesh.position.y += p.vy * dt;
+        p.mesh.material.opacity = Math.max(0, p.life / p.max);
+      } else {
+        p.vy -= 9.5 * dt;
+      }
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      if (!p.noGrav) p.mesh.scale.multiplyScalar(1 - dt * 1.4);
+      if (p.life <= 0 || (!p.noGrav && p.mesh.position.y < 0)) {
+        this.scene.remove(p.mesh);
+        p.mesh.material.dispose();
+        this.particles.splice(i, 1);
+      }
+    }
+
+    // Trauma shake on the camera (game-feel): sum of sines, never random buzz.
+    // Camera punch: quick FOV kick that eases back (game-feel).
+    if (this.punchAmp > 0) {
+      this.punchT += dt;
+      const k = Math.max(0, 1 - this.punchT / 0.22);
+      const fov = this._baseFov + this.punchAmp * 3.2 * k * k;
+      if (Math.abs(this.camera.fov - fov) > 0.01) {
+        this.camera.fov = fov;
+        this.camera.updateProjectionMatrix();
+      }
+      if (k <= 0) {
+        this.punchAmp = 0;
+        this.camera.fov = this._baseFov;
+        this.camera.updateProjectionMatrix();
+      }
+    }
+
+    this.trauma = Math.max(0, this.trauma - dt * 1.5);
+    const shake = this.shakeEnabled ? this.trauma * this.trauma : 0;
+    // Offset from the stored base pose — never from the current pose, or the
+    // shake would integrate into a permanent camera drift.
+    this.camera.position.set(
+      this.camBase.x + Math.sin(t * 0.045) * 0.28 * shake,
+      this.camBase.y + Math.sin(t * 0.06) * 0.22 * shake,
+      this.camBase.z + Math.sin(t * 0.052) * 0.2 * shake,
+    );
+    this.camera.lookAt(this.camTarget);
+
+    this.renderer.render(this.scene, this.camera);
+  }
+}

@@ -81,13 +81,25 @@ input[type="text"], #nameInput, #codeInput {
 .mini-btn.danger:hover { background: #ffe0e0; }
 .hud-left, .hud-right { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 
-#stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #a8e6a1; }
-/* The canvas buffer is exactly 1280x720; JS sizes the element to the largest
-   16:9 box that fits, so screen->world aim mapping stays exact. */
-#gameCanvas {
-  display: block; touch-action: none; border-radius: 12px;
-  box-shadow: 0 8px 26px rgba(61, 44, 41, .25);
+#stage {
+  position: relative; flex: 1; min-height: 0; display: flex;
+  align-items: center; justify-content: center;
+  background: linear-gradient(180deg, #ffd9ec 0%, #fff3d0 55%, #c9f2dc 100%);
 }
+/* 3D canvas: fills the stage, renderer owns its own pixel size. */
+#gameCanvas {
+  display: block; touch-action: none;
+  width: 100%; height: 100%;
+  outline: none;
+}
+#stage { overflow: hidden; }
+.gl-fallback {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 8px; text-align: center;
+  background: rgba(255, 248, 236, .96); padding: 24px; z-index: 6;
+}
+.gl-fallback p { color: #7a6259; }
+.gl-fallback small { color: #b08d7a; max-width: 420px; word-break: break-word; }
 .overlay {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   background: rgba(61, 44, 41, .45); padding: 14px; z-index: 5;
