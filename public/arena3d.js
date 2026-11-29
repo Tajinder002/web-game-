@@ -263,10 +263,14 @@ export function buildFighter({ color, emoji, food, name, isBot, isMe }) {
   snack.castShadow = true;
   aim.add(snack);
 
-  // Name tag (canvas sprite, always faces camera).
-  const tag = makeNameSprite(name, isBot, isMe);
-  tag.position.set(0, 1.14, 0);
-  root.add(tag);
+  // Name tag (canvas sprite, always faces camera). Optional: the lobby turntable
+  // renders a clean character with no labels, ring or aim laser.
+  let tag = null;
+  if (name) {
+    tag = makeNameSprite(name, isBot, isMe);
+    tag.position.set(0, 1.14, 0);
+    root.add(tag);
+  }
 
   // Shield bubble, hidden unless the powerup is active.
   const shield = new THREE.Mesh(
@@ -297,6 +301,12 @@ export function buildFighter({ color, emoji, food, name, isBot, isMe }) {
   root.add(laser);
 
   root.userData = { body, aim, shield, tag, ring, laser, torso };
+  // Exposed for the lobby preview so it can hide gameplay-only decorations.
+  root.userData.setDecorations = (visible) => {
+    ring.visible = visible;
+    laser.visible = visible && isMe;
+    if (tag) tag.visible = visible;
+  };
   return root;
 }
 
@@ -343,9 +353,20 @@ export class Arena3D {
     this.timer = new THREE.Timer();
     this.timer.connect(document);
 
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = true;
+    // Quality tiers: phones get a lower pixel budget and no shadow map. A shadow
+    // map on a 400px-wide screen costs more than it adds, and mobile GPUs share
+    // memory with the rest of the OS.
+    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+      || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
+      || Math.min(window.innerWidth, window.innerHeight) < 700;
+    this.isMobile = isMobile;
+    this.pixelCap = isMobile ? 1.5 : 2;
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas, antialias: !isMobile, powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.pixelCap));
+    renderer.shadowMap.enabled = !isMobile;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -376,7 +397,7 @@ export class Arena3D {
     scene.add(new THREE.HemisphereLight(0xfff0f5, 0x9fe0a0, 1.5));
     const key = new THREE.DirectionalLight(0xfff4e0, 2.6);
     key.position.set(7, 14, 8);
-    key.castShadow = true;
+    key.castShadow = !isMobile;
     key.shadow.mapSize.set(2048, 2048);
     const sc = key.shadow.camera;
     sc.near = 1; sc.far = 46;
@@ -399,6 +420,19 @@ export class Arena3D {
     window.addEventListener('resize', () => this.resize());
     if (window.ResizeObserver) new ResizeObserver(() => this.resize()).observe(canvas.parentElement || canvas);
 
+    // Mobile browsers evict WebGL contexts (backgrounded tab, memory pressure).
+    // Without this the canvas freezes forever; three can rebuild its state.
+    this._onContextLost = (e) => {
+      e.preventDefault();
+      console.warn('WebGL context lost — recovering');
+    };
+    this._onContextRestored = () => {
+      console.warn('WebGL context restored');
+      this.resize();
+    };
+    canvas.addEventListener('webglcontextlost', this._onContextLost, false);
+    canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
+
     renderer.setAnimationLoop(() => this.frame());
     window.__arena = this; // handy for debugging / smoke tests
   }
@@ -407,6 +441,7 @@ export class Arena3D {
     const parent = this.canvas.parentElement;
     const w = Math.max(1, parent ? parent.clientWidth : window.innerWidth);
     const h = Math.max(1, parent ? parent.clientHeight : window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.pixelCap));
     this.renderer.setSize(w, h, false);
     this.canvas.style.width = `${w}px`;
     this.canvas.style.height = `${h}px`;

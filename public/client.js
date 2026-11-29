@@ -5,6 +5,7 @@
  * game-ui-ux (responsive HUD, safe areas, focusable controls).
  */
 import { Arena3D } from './arena3d.js';
+import { CharacterPreview } from './charPreview.js';
 
 const WORLD_W = 1280, WORLD_H = 720;
 const CHARACTERS = [
@@ -17,6 +18,8 @@ const CHARACTERS = [
   { id: 'penguin', emoji: '🐧', name: 'Penguin', color: '#81ecec' },
   { id: 'bear', emoji: '🐻', name: 'Bear', color: '#fab1a0' },
 ];
+// Same order as server/index.js so the preview shows the snack you'll throw.
+const FOODS = ['🍔', '🍩', '🍕', '🍟', '🧁', '🍦', '🌮', '🍪'];
 const HIT_WORDS = ['BOOP!', 'SPLAT!', 'YUM!', 'OUCH!', 'BONK!', 'POW!'];
 const PICKUP_TEXT = { heal: '+40 HP! ❤️', speed: 'ZOOMIES! ⚡', rapid: 'RAPID FIRE! 💥', shield: 'SHIELD! 🛡️', mega: 'MEGA SNACK! 🍔' };
 
@@ -34,6 +37,10 @@ let lobby = null;             // latest lobby state
 let started = false, over = false;
 let muted = false;
 let shakeEnabled = $('shakeToggle') ? $('shakeToggle').checked : true;
+
+function isTouchDevice() {
+  return window.matchMedia && window.matchMedia('(hover: none), (pointer: coarse)').matches;
+}
 
 const keys = new Set();
 const mouse = { x: WORLD_W / 2, y: WORLD_H / 2, down: false };
@@ -102,11 +109,62 @@ function buildCharGrid() {
     b.setAttribute('role', 'radio');
     b.setAttribute('aria-checked', ch.id === selectedChar ? 'true' : 'false');
     b.innerHTML = `<span class="face">${ch.emoji}</span>${ch.name}`;
-    b.onclick = () => { ensureAudio(); sfx.click(); selectedChar = ch.id; localStorage.setItem('sa_char', ch.id); buildCharGrid(); };
+    b.onclick = () => selectCharacter(ch.id);
     grid.appendChild(b);
   }
 }
+
+// ---------------------------------------------------- lobby 3D preview ----
+let preview = null;
+function currentChar() {
+  return CHARACTERS.find((c) => c.id === selectedChar) || CHARACTERS[0];
+}
+function updatePreviewCaption() {
+  const ch = currentChar();
+  const food = FOODS[CHARACTERS.indexOf(ch) % FOODS.length];
+  const nameEl = $('previewName'), foodEl = $('previewFood');
+  if (nameEl) nameEl.textContent = ch.emoji + ' ' + ch.name;
+  if (foodEl) foodEl.textContent = 'throws ' + food;
+}
+function selectCharacter(id) {
+  ensureAudio(); sfx.click();
+  selectedChar = id;
+  localStorage.setItem('sa_char', id);
+  buildCharGrid();
+  updatePreviewCaption();
+  if (preview) preview.setCharacter({ emoji: currentChar().emoji, color: currentChar().color, food: FOODS[CHARACTERS.indexOf(currentChar()) % FOODS.length] });
+}
+function stepCharacter(dir) {
+  const i = CHARACTERS.findIndex((c) => c.id === selectedChar);
+  selectCharacter(CHARACTERS[(i + dir + CHARACTERS.length) % CHARACTERS.length].id);
+}
+function initPreview() {
+  const host = $('charPreview');
+  if (!host) return;
+  try {
+    preview = new CharacterPreview(host);
+    preview.setCharacter({
+      emoji: currentChar().emoji,
+      color: currentChar().color,
+      food: FOODS[CHARACTERS.indexOf(currentChar()) % FOODS.length],
+    });
+    const loading = $('previewLoading');
+    if (loading) loading.remove();
+  } catch (err) {
+    // No WebGL (old phone / blocked GPU): show a friendly fallback, keep playing.
+    console.warn('3D preview unavailable:', err);
+    const loading = $('previewLoading');
+    if (loading) loading.textContent = '😢 3D preview needs WebGL — you can still play!';
+    preview = null;
+  }
+}
+const prevBtn = $('previewPrev'), nextBtn = $('previewNext');
+if (prevBtn) prevBtn.onclick = () => stepCharacter(-1);
+if (nextBtn) nextBtn.onclick = () => stepCharacter(1);
+
 buildCharGrid();
+updatePreviewCaption();
+initPreview();
 $('nameInput').value = myName;
 
 // ---- Invite links -----------------------------------------------------------
@@ -157,6 +215,7 @@ function connect() {
 
   socket.on('joined', ({ code, playerId }) => {
     roomCode = code; myId = playerId;
+    if (preview) preview.visible = false; // free the GPU for the match
     localStorage.setItem('sa_name', $('nameInput').value.trim());
     lobbyEl.classList.add('hidden');
     gameEl.classList.remove('hidden');
@@ -167,7 +226,9 @@ function connect() {
     history.replaceState(null, '', `?room=${code}`);
     invitedRoom = null; // now it's our own room, not an invite banner
     toast(`🎉 Room ${code} — share it with your friend!`);
-    if ('ontouchstart' in window) $('touchUI').classList.remove('hidden');
+    // Sticks appear for coarse pointers (phone/tablet) — checked with matchMedia
+    // rather than 'ontouchstart', which is also true on touch-screen laptops.
+    if (isTouchDevice()) $('touchUI').classList.remove('hidden');
   });
 
   socket.on('gameError', ({ message }) => {
@@ -451,7 +512,16 @@ function bindStick(el, onMove) {
 }
 bindStick($('stickMove'), (x, y) => { touchMove = { x, y }; });
 bindStick($('stickAim'), (x, y, active) => { touchAim = { x, y, active: active && Math.hypot(x, y) > 0.2 }; });
-$('dashBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); dashQueued = true; });
+$('dashBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); ensureAudio(); dashQueued = true; });
+const tauntTouch = $('tauntTouch');
+if (tauntTouch) {
+  tauntTouch.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); ensureAudio();
+    if (socket) socket.emit('taunt');
+    tauntTouch.classList.add('bump');
+    setTimeout(() => tauntTouch.classList.remove('bump'), 140);
+  });
+}
 // --------------------------------------------------------------------- HUD --
 let lastHud = '';
 function updateHud() {
@@ -556,5 +626,23 @@ function loop(t) {
     }
   }
   requestAnimationFrame(loop);
+
+// Debug/QA hook (also used by the headless mobile test).
+window.__snack = {
+  get selectedChar() { return selectedChar; },
+  get preview() { return preview; },
+  isTouchDevice,
+  selectCharacter,
+  stepCharacter,
+};
 }
 requestAnimationFrame(loop);
+
+// Debug/QA hook (also used by the headless mobile test).
+window.__snack = {
+  get selectedChar() { return selectedChar; },
+  get preview() { return preview; },
+  isTouchDevice,
+  selectCharacter,
+  stepCharacter,
+};
