@@ -5,6 +5,8 @@
  * game-ui-ux (responsive HUD, safe areas, focusable controls).
  */
 import { Arena3D } from './arena3d.js';
+import { CharacterPreview } from './charPreview.js';
+import { AudioEngine } from './audio.js';
 
 const WORLD_W = 1280, WORLD_H = 720;
 const CHARACTERS = [
@@ -17,6 +19,8 @@ const CHARACTERS = [
   { id: 'penguin', emoji: '🐧', name: 'Penguin', color: '#81ecec' },
   { id: 'bear', emoji: '🐻', name: 'Bear', color: '#fab1a0' },
 ];
+// Same order as server/index.js so the preview shows the snack you'll throw.
+const FOODS = ['🍔', '🍩', '🍕', '🍟', '🧁', '🍦', '🌮', '🍪'];
 const HIT_WORDS = ['BOOP!', 'SPLAT!', 'YUM!', 'OUCH!', 'BONK!', 'POW!'];
 const PICKUP_TEXT = { heal: '+40 HP! ❤️', speed: 'ZOOMIES! ⚡', rapid: 'RAPID FIRE! 💥', shield: 'SHIELD! 🛡️', mega: 'MEGA SNACK! 🍔' };
 
@@ -35,6 +39,37 @@ let started = false, over = false;
 let muted = false;
 let shakeEnabled = $('shakeToggle') ? $('shakeToggle').checked : true;
 
+// Two-finger drag on the game area = look around (mobile PUBG-style).
+const lookPointers = new Map();
+function bindTouchLook() {
+  const stage = $('stage');
+  if (!stage) return;
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    // Ignore fingers that landed on the sticks/buttons.
+    if (e.target.closest && e.target.closest('#touchUI')) return;
+    lookPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!lookPointers.has(e.pointerId)) return;
+    const prev = lookPointers.get(e.pointerId);
+    if (arena && lookPointers.size >= 2) {
+      // Only with two fingers down, so single-tap aiming still works.
+      arena.look(e.clientX - prev.x, e.clientY - prev.y, 0.005);
+    }
+    lookPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  });
+  const clear = (e) => lookPointers.delete(e.pointerId);
+  stage.addEventListener('pointerup', clear);
+  stage.addEventListener('pointercancel', clear);
+  stage.addEventListener('pointerleave', clear);
+}
+bindTouchLook();
+
+function isTouchDevice() {
+  return window.matchMedia && window.matchMedia('(hover: none), (pointer: coarse)').matches;
+}
+
 const keys = new Set();
 const mouse = { x: WORLD_W / 2, y: WORLD_H / 2, down: false };
 let seenBullets = new Set();
@@ -45,51 +80,28 @@ let dashQueued = false;
 
 // -------------------------------------------------------------------- audio --
 // WebAudio synth SFX (audio-design: variation via random pitch/volume).
-let audioCtx = null, masterGain = null;
-function ensureAudio() {
-  if (audioCtx) { if (audioCtx.state === 'suspended') audioCtx.resume(); return; }
-  try {
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    masterGain = audioCtx.createGain();
-    masterGain.gain.value = 0.5;
-    masterGain.connect(audioCtx.destination);
-  } catch (e) { /* no audio — game still works */ }
-}
-function tone(freq, dur, type = 'sine', vol = 0.3, slideTo = null, delay = 0) {
-  if (!audioCtx || muted) return;
-  const t0 = audioCtx.currentTime + delay;
-  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-  o.type = type; o.frequency.setValueAtTime(freq, t0);
-  if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t0 + dur);
-  g.gain.setValueAtTime(vol, t0);
-  g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-  o.connect(g); g.connect(masterGain);
-  o.start(t0); o.stop(t0 + dur + 0.02);
-}
-function noise(dur, vol = 0.25, freq = 1000, delay = 0) {
-  if (!audioCtx || muted) return;
-  const t0 = audioCtx.currentTime + delay;
-  const len = Math.max(1, Math.floor(audioCtx.sampleRate * dur));
-  const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-  const src = audioCtx.createBufferSource(); src.buffer = buf;
-  const f = audioCtx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
-  const g = audioCtx.createGain(); g.gain.value = vol;
-  src.connect(f); f.connect(g); g.connect(masterGain);
-  src.start(t0);
-}
+// ---------------------------------------------------------------- audio --
+// All sound lives in audio.js (synth SFX + generated music). This module just
+// forwards events to it.
+const audio = new AudioEngine();
 const sfx = {
-  shoot() { tone(rand(700, 900), 0.09, 'square', 0.08, 220); },
-  hit() { noise(0.12, 0.3, 800); tone(rand(180, 240), 0.1, 'sine', 0.25, 90); },
-  kill() { tone(500, 0.12, 'square', 0.2, 120); noise(0.25, 0.35, 600); tone(900, 0.15, 'sine', 0.2, 1400, 0.05); },
-  pickup() { [523, 659, 784].forEach((f, i) => tone(f, 0.12, 'sine', 0.22, null, i * 0.07)); },
-  dash() { noise(0.18, 0.18, 1800); },
-  click() { tone(800, 0.06, 'sine', 0.15); },
-  taunt() { tone(rand(600, 800), 0.08, 'sine', 0.2, 1000); tone(rand(700, 900), 0.08, 'sine', 0.2, 500, 0.09); },
-  win() { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.22, 'triangle', 0.3, null, i * 0.13)); },
-  lose() { [400, 350, 300, 200].forEach((f, i) => tone(f, 0.2, 'triangle', 0.25, null, i * 0.13)); },
+  shoot: () => audio.shoot(0.9 + Math.random() * 0.25),
+  hit: () => audio.hit(),
+  kill: () => audio.kill(),
+  pickup: () => audio.pickup(),
+  dash: () => audio.dash(),
+  click: () => audio.click(),
+  taunt: () => audio.taunt(),
+  win: () => audio.win(),
+  lose: () => audio.lose(),
 };
+function ensureAudio() {
+  audio.init();
+  if (!audio.started) {
+    audio.started = true;
+    audio.startMusic();
+  }
+}
 function rand(a, b) { return a + Math.random() * (b - a); }
 
 // ------------------------------------------------------------------- lobby --
@@ -102,11 +114,62 @@ function buildCharGrid() {
     b.setAttribute('role', 'radio');
     b.setAttribute('aria-checked', ch.id === selectedChar ? 'true' : 'false');
     b.innerHTML = `<span class="face">${ch.emoji}</span>${ch.name}`;
-    b.onclick = () => { ensureAudio(); sfx.click(); selectedChar = ch.id; localStorage.setItem('sa_char', ch.id); buildCharGrid(); };
+    b.onclick = () => selectCharacter(ch.id);
     grid.appendChild(b);
   }
 }
+
+// ---------------------------------------------------- lobby 3D preview ----
+let preview = null;
+function currentChar() {
+  return CHARACTERS.find((c) => c.id === selectedChar) || CHARACTERS[0];
+}
+function updatePreviewCaption() {
+  const ch = currentChar();
+  const food = FOODS[CHARACTERS.indexOf(ch) % FOODS.length];
+  const nameEl = $('previewName'), foodEl = $('previewFood');
+  if (nameEl) nameEl.textContent = ch.emoji + ' ' + ch.name;
+  if (foodEl) foodEl.textContent = 'throws ' + food;
+}
+function selectCharacter(id) {
+  ensureAudio(); sfx.click();
+  selectedChar = id;
+  localStorage.setItem('sa_char', id);
+  buildCharGrid();
+  updatePreviewCaption();
+  if (preview) preview.setCharacter({ emoji: currentChar().emoji, color: currentChar().color, food: FOODS[CHARACTERS.indexOf(currentChar()) % FOODS.length] });
+}
+function stepCharacter(dir) {
+  const i = CHARACTERS.findIndex((c) => c.id === selectedChar);
+  selectCharacter(CHARACTERS[(i + dir + CHARACTERS.length) % CHARACTERS.length].id);
+}
+function initPreview() {
+  const host = $('charPreview');
+  if (!host) return;
+  try {
+    preview = new CharacterPreview(host);
+    preview.setCharacter({
+      emoji: currentChar().emoji,
+      color: currentChar().color,
+      food: FOODS[CHARACTERS.indexOf(currentChar()) % FOODS.length],
+    });
+    const loading = $('previewLoading');
+    if (loading) loading.remove();
+  } catch (err) {
+    // No WebGL (old phone / blocked GPU): show a friendly fallback, keep playing.
+    console.warn('3D preview unavailable:', err);
+    const loading = $('previewLoading');
+    if (loading) loading.textContent = '😢 3D preview needs WebGL — you can still play!';
+    preview = null;
+  }
+}
+const prevBtn = $('previewPrev'), nextBtn = $('previewNext');
+if (prevBtn) prevBtn.onclick = () => stepCharacter(-1);
+if (nextBtn) nextBtn.onclick = () => stepCharacter(1);
+
 buildCharGrid();
+updatePreviewCaption();
+initPreview();
 $('nameInput').value = myName;
 
 // ---- Invite links -----------------------------------------------------------
@@ -157,6 +220,7 @@ function connect() {
 
   socket.on('joined', ({ code, playerId }) => {
     roomCode = code; myId = playerId;
+    if (preview) preview.visible = false; // free the GPU for the match
     localStorage.setItem('sa_name', $('nameInput').value.trim());
     lobbyEl.classList.add('hidden');
     gameEl.classList.remove('hidden');
@@ -167,7 +231,9 @@ function connect() {
     history.replaceState(null, '', `?room=${code}`);
     invitedRoom = null; // now it's our own room, not an invite banner
     toast(`🎉 Room ${code} — share it with your friend!`);
-    if ('ontouchstart' in window) $('touchUI').classList.remove('hidden');
+    // Sticks appear for coarse pointers (phone/tablet) — checked with matchMedia
+    // rather than 'ontouchstart', which is also true on touch-screen laptops.
+    if (isTouchDevice()) $('touchUI').classList.remove('hidden');
   });
 
   socket.on('gameError', ({ message }) => {
@@ -272,7 +338,21 @@ $('lobbyBtn').onclick = () => { ensureAudio(); sfx.click(); if (socket) socket.e
 $('leaveBtn').onclick = () => { if (socket) socket.emit('leaveRoom'); location.search = ''; location.reload(); };
 $('botsToggle2').onchange = (e) => socket && socket.emit('setBots', { enabled: e.target.checked });
 $('shakeToggle').onchange = (e) => { shakeEnabled = e.target.checked; if (arena) arena.setShake(shakeEnabled); };
-$('muteBtn').onclick = () => { muted = !muted; $('muteBtn').textContent = muted ? '🔇' : '🔊'; if (!muted) { ensureAudio(); sfx.click(); } };
+$('muteBtn').onclick = () => {
+  muted = !muted;
+  audio.setMuted(muted);
+  $('muteBtn').textContent = muted ? '🔇' : '🔊';
+  if (!muted) { ensureAudio(); sfx.click(); }
+};
+const musicBtn = $('musicBtn');
+if (musicBtn) {
+  musicBtn.onclick = () => {
+    ensureAudio();
+    audio.setMusicOn(!audio.musicOn);
+    musicBtn.textContent = audio.musicOn ? '🎵' : '🎵̸';
+    musicBtn.classList.toggle('off', !audio.musicOn);
+  };
+}
 $('tauntBtn').onclick = () => { socket && socket.emit('taunt'); };
 function inviteLink() {
   // Points at this page (GitHub Pages or self-hosted), with the code inside.
@@ -353,8 +433,12 @@ function handleFx(e) {
       if (e.playerId === myId) { floater(e.x, e.y - 24, PICKUP_TEXT[e.puType] || 'YUM!', '#55efc4'); sfx.pickup(); }
       break;
     }
-    case 'splat': burst(e.x, e.y, 5, ['#feca57'], 140); break;
-    case 'shieldPop': burst(e.x, e.y, 10, ['#74b9ff'], 220); floater(e.x, e.y - 20, 'POP! 🛡️', '#74b9ff'); break;
+    case 'splat': burst(e.x, e.y, 5, ['#feca57'], 140); audio.splat(); break;
+    case 'shieldPop':
+      burst(e.x, e.y, 10, ['#74b9ff'], 220);
+      floater(e.x, e.y - 20, 'POP! 🛡️', '#74b9ff');
+      audio.shieldPop();
+      break;
     case 'dash': burst(e.x, e.y, 6, ['#dfe6e9'], 120); if (e.playerId === myId) sfx.dash(); break;
     case 'respawn': burst(e.x, e.y, 10, ['#55efc4'], 180); break;
     case 'powerupSpawn': burst(e.x, e.y, 6, ['#feca57'], 120); break;
@@ -368,7 +452,9 @@ function handleFx(e) {
       trauma = 0; seenBullets.clear();
       if (arena) { arena.trauma = 0; if (arena.resetRound) arena.resetRound(); }
       $('killFeed').innerHTML = '';
-      toast('🍔 FIGHT! First to 10 splats!'); sfx.pickup();
+      // 3-2-1-FIGHT so the start has weight.
+      [3, 2, 1].forEach((n, i) => setTimeout(() => audio.countdown(n), i * 420));
+      setTimeout(() => { audio.countdown(0); toast('🍔 FIGHT! First to 10 splats!'); }, 1260);
       break;
   }
 }
@@ -380,6 +466,8 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') { dashQueued = true; e.preventDefault(); }
   if (e.code === 'KeyT') socket && socket.emit('taunt');
+  if (e.code === 'KeyR' && arena) arena.resetView();
+  if (e.code === 'KeyV' && arena) toggleCamera();
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
@@ -390,15 +478,62 @@ window.addEventListener('resize', () => { if (arena) arena.resize(); });
 
 // Mouse aiming: raycast through the cursor onto the play plane, which gives
 // real 3D aim (screenToWorld lives in the 3D renderer section below).
+let looking = false;
+let lastLook = { x: 0, y: 0 };
+
 canvas.addEventListener('mousemove', (e) => {
+  if (looking && arena) {
+    // Right-drag (or middle-drag) orbits the view, PUBG style.
+    arena.look(e.clientX - lastLook.x, e.clientY - lastLook.y);
+    lastLook = { x: e.clientX, y: e.clientY };
+    return;
+  }
   const p = screenToWorld(e.clientX, e.clientY);
   if (p) { mouse.x = p.x; mouse.y = p.y; }
 });
+
+canvas.addEventListener('mousedown', (e) => {
+  ensureAudio();
+  if (e.button === 0) mouse.down = true;
+  if (e.button === 2 || e.button === 1) {
+    looking = true;
+    lastLook = { x: e.clientX, y: e.clientY };
+    canvas.style.cursor = 'grabbing';
+    e.preventDefault();
+  }
+});
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 0) mouse.down = false;
+  if (looking) { looking = false; canvas.style.cursor = ''; }
+});
 canvas.addEventListener('mousedown', (e) => { ensureAudio(); if (e.button === 0) mouse.down = true; });
-window.addEventListener('mouseup', () => { mouse.down = false; });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 // Mouse aiming needs the pointer to stay inside the stage.
 canvas.addEventListener('mouseleave', () => { mouse.down = false; });
+
+// Footsteps: tick while moving, faster while dashing (audio sells movement).
+let stepAccum = 0;
+function updateFootsteps(dt) {
+  const me = snapshot && snapshot.players.find((p) => p.id === myId);
+  if (!me || !me.alive) { stepAccum = 0; return; }
+  const { mx, my } = readMoveInput();
+  const speed = Math.hypot(mx, my) + Math.abs(touchMove.x) + Math.abs(touchMove.y);
+  if (speed < 0.15) { stepAccum = 0; return; }
+  stepAccum += dt * (me.dashing ? 2.6 : 1.35);
+  if (stepAccum >= 0.5) {
+    stepAccum = 0;
+    audio.step();
+  }
+}
+
+// Camera turn keys (Q/E) run continuously, like a look stick.
+function applyCameraKeys(dt) {
+  if (!arena) return;
+  let turn = 0;
+  if (keys.has('KeyQ')) turn += 1;
+  if (keys.has('KeyE')) turn -= 1;
+  if (turn !== 0) arena.look(turn * 620 * dt, 0);
+}
 
 function readMoveInput() {
   let mx = 0, my = 0;
@@ -451,7 +586,26 @@ function bindStick(el, onMove) {
 }
 bindStick($('stickMove'), (x, y) => { touchMove = { x, y }; });
 bindStick($('stickAim'), (x, y, active) => { touchAim = { x, y, active: active && Math.hypot(x, y) > 0.2 }; });
-$('dashBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); dashQueued = true; });
+$('dashBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); ensureAudio(); dashQueued = true; });
+function toggleCamera() {
+  if (!arena) return;
+  const mode = arena.toggleMode();
+  const btn = $('camBtn');
+  if (btn) btn.textContent = mode === 'chase' ? '👁️ Chase' : '🗺️ Tactical';
+  toast(mode === 'chase' ? '👁️ Chase cam — looking over your shoulder' : '🗺️ Tactical cam — whole arena in view');
+}
+const camBtn = $('camBtn');
+if (camBtn) camBtn.onclick = () => { ensureAudio(); sfx.click(); toggleCamera(); };
+
+const tauntTouch = $('tauntTouch');
+if (tauntTouch) {
+  tauntTouch.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); ensureAudio();
+    if (socket) socket.emit('taunt');
+    tauntTouch.classList.add('bump');
+    setTimeout(() => tauntTouch.classList.remove('bump'), 140);
+  });
+}
 // --------------------------------------------------------------------- HUD --
 let lastHud = '';
 function updateHud() {
@@ -545,6 +699,7 @@ function loop(t) {
   const dt = Math.min(0.05, (t - lastT) / 1000);
   lastT = t;
   const inGame = !gameEl.classList.contains('hidden');
+  if (inGame) { applyCameraKeys(dt); updateFootsteps(dt); }
   if (inGame && snapshot) {
     if (!arena) ensureArena();
     if (arena) {
@@ -556,5 +711,23 @@ function loop(t) {
     }
   }
   requestAnimationFrame(loop);
+
+// Debug/QA hook (also used by the headless mobile test).
+window.__snack = {
+  get selectedChar() { return selectedChar; },
+  get preview() { return preview; },
+  isTouchDevice,
+  selectCharacter,
+  stepCharacter,
+};
 }
 requestAnimationFrame(loop);
+
+// Debug/QA hook (also used by the headless mobile test).
+window.__snack = {
+  get selectedChar() { return selectedChar; },
+  get preview() { return preview; },
+  isTouchDevice,
+  selectCharacter,
+  stepCharacter,
+};

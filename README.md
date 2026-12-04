@@ -34,6 +34,8 @@ so you can test everything solo.
 | Aim | mouse (ray-cast onto the floor) | right stick |
 | Fire (hold) | left click | right stick pushed out |
 | Dash (zoomies) | `Space` / `Shift` | 💨 button |
+| Look around | right-drag / `Q` `E` / `R` reset | two-finger drag |
+| Camera mode | `V` | 🗺️ button in the HUD |
 | Taunt | `T` | 😜 button |
 
 Powerups: ❤️ heal · ⚡ speed · 💥 rapid fire · 🛡️ shield · 🍔 mega snack.
@@ -60,7 +62,22 @@ Powerups: ❤️ heal · ⚡ speed · 💥 rapid fire · 🛡️ shield · 🍔 
   randomised snack jokes.
 - **Audio** — all SFX are synthesised with WebAudio (no asset downloads), with
   randomised pitch so shots don't sound identical.
-- **Mobile** — dual-stick touch controls, safe-area aware HUD.
+- **Mobile** — dual-stick touch controls plus dash/taunt buttons, safe-area aware
+  HUD, responsive lobby/HUD breakpoints, and an automatic performance tier on
+  phones (no shadow map, capped pixel ratio) with WebGL context-loss recovery.
+- **Sound**: every action has a synthesised voice — snack throws, splats, kills,
+  pickups, dash whooshes, footsteps that speed up when you dash, shield pops, a
+  3-2-1-FIGHT countdown, and a generated funky music loop (bass + pluck + kick +
+  hat). Toggle music 🎵 and all sound 🔊 separately in the HUD.
+- **Two cameras**: 🗺️ **tactical** (whole arena, default) and 👁️ **chase**
+  (behind your critter, PUBG/Free-Fire style — camera swings round as you aim
+  and is pulled in at walls). Press **V** or the camera button to switch.
+- **Look around in 3D** — third-person orbit camera: **right-drag** or **Q/E** to
+  swing the view, **R** to reset, **two fingers** on a phone. The camera
+  re-solves its distance for the new angle, so the arena never gets cropped.
+- **Live 3D character preview** — pick a cutie in the lobby and it spins on a
+  turntable on the right exactly as it looks in the match, snack included.
+  Arrow buttons step through the roster; it pauses when hidden to save battery.
 
 ## 🗂 Layout
 
@@ -71,10 +88,16 @@ public/style.css         cute picnic theme, responsive layout
 public/arena3d.js        three.js scene: models, lights, camera, particles
 public/client.js         netcode, input, HUD, sfx — drives the 3D arena
 public/config.js         where the multiplayer server lives (Pages hosting)
+public/charPreview.js    lobby turntable that previews your 3D character
+public/audio.js          synth SFX engine + generated music loop
 test/multiplayer.test.js headless end-to-end multiplayer test
 test/3d-scene.test.mjs   builds every 3D model headlessly
 test/3d-framing.test.mjs camera framing + fog across aspect ratios
 test/3d-runtime.test.mjs 120 simulated frames of the real update path
+test/preview.test.mjs    lobby preview swaps models + mobile quality tiers
+test/perf.test.mjs       guards against the costs that caused frame hitches
+test/orbit.test.mjs      orbit camera keeps the arena framed at every angle
+test/chase.test.mjs      PUBG-style chase camera + audio engine
 ```
 
 ## ✅ Tests

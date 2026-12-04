@@ -42,6 +42,7 @@ globalThis.document = {
       get(t, k) {
         if (k === 'measureText') return (s) => ({ width: String(s).length * 30 });
         if (k === 'createLinearGradient') return () => ({ addColorStop: noop });
+        if (k === 'createRadialGradient') return () => ({ addColorStop: noop });
         if (k === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
         if (k === 'canvas') return t.__canvas;
         if (typeof k === 'string') return () => {};

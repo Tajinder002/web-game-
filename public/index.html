@@ -21,6 +21,7 @@
 
   <!-- ======================= LOBBY ======================= -->
   <section id="lobby" class="screen">
+    <div class="lobby-layout">
     <div class="lobby-card">
       <h1 class="logo">🍔 Snack Attack! 💥</h1>
       <p class="tagline">A cute &amp; funny multiplayer food fight.<br/>Create a room, send the code to your friend, and splat each other with snacks!</p>
@@ -48,19 +49,37 @@
       <label class="check"><input type="checkbox" id="botsToggle" checked /> Add cute bots if it's just me (so I can test solo 🤖)</label>
       <label class="check"><input type="checkbox" id="shakeToggle" checked /> Screen shake &amp; juice</label>
 
-      <details class="howto">
+      <details class="howto" open>
         <summary>🎮 How to play</summary>
         <ul>
           <li><b>WASD / Arrows</b> — waddle around</li>
           <li><b>Mouse</b> — aim &nbsp;•&nbsp; <b>Click (hold)</b> — throw snacks!</li>
+          <li><b>Right-drag</b> or <b>Q / E</b> — look around &nbsp;•&nbsp; <b>R</b> — reset view</li>
+          <li><b>V</b> — switch camera: 🗺️ tactical (whole arena) ↔ 👁️ chase (behind you, PUBG-style)</li>
           <li><b>Space / Shift</b> — dash (zoomies!)</li>
           <li><b>T</b> — taunt your friend 😜</li>
           <li>Grab powerups: ❤️ heal • ⚡ speed • 💥 rapid fire • 🛡️ shield • 🍔 mega snack</li>
           <li>First to <b>10 splats</b> wins. Don't get donut-holed! 🍩</li>
-          <li>📱 On phone: left stick moves, right stick aims &amp; fires.</li>
+          <li>📱 On phone: left stick moves, right stick aims &amp; fires, <b>two fingers</b> look around.</li>
           <li>🧊 Now in full 3D — use the high angle to peek around the picnic table!</li>
         </ul>
       </details>
+    </div>
+
+      <!-- live 3D preview of the selected cutie -->
+      <aside class="preview-panel" aria-label="Your character in 3D">
+        <div class="preview-stage" id="charPreview">
+          <div class="preview-loading" id="previewLoading">🍪 warming up…</div>
+        </div>
+        <div class="preview-caption">
+          <b id="previewName">Cat</b>
+          <span id="previewFood">throws 🍔</span>
+        </div>
+        <div class="preview-actions">
+          <button id="previewPrev" class="mini-btn" aria-label="Previous character">‹</button>
+          <button id="previewNext" class="mini-btn" aria-label="Next character">›</button>
+        </div>
+      </aside>
     </div>
   </section>
 
@@ -77,7 +96,9 @@
       </div>
       <div class="hud-right">
         <button id="tauntBtn" class="mini-btn" title="Taunt (T)">😜 Taunt</button>
-        <button id="muteBtn" class="mini-btn" title="Sound on/off">🔊</button>
+        <button id="camBtn" class="mini-btn" title="Camera mode (V)">🗺️ Tactical</button>
+        <button id="musicBtn" class="mini-btn" title="Music on/off">🎵</button>
+        <button id="muteBtn" class="mini-btn" title="All sound on/off">🔊</button>
         <button id="leaveBtn" class="mini-btn danger" title="Leave room">🚪 Leave</button>
       </div>
     </header>
@@ -114,6 +135,7 @@
         <div id="stickMove" class="stick"><div class="nub"></div></div>
         <div id="stickAim" class="stick"><div class="nub"></div></div>
         <button id="dashBtn" class="touch-dash">💨</button>
+        <button id="tauntTouch" class="touch-taunt" aria-label="Taunt">😜</button>
       </div>
     </div>
 
