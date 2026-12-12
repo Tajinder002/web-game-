@@ -1,0 +1,29 @@
+{
+  "name": "cluck-royale",
+  "version": "1.0.0",
+  "description": "A tiny tropical browser battle royale for friends",
+  "scripts": {
+    "test": "node --test",
+    "build": "node build.js",
+    "start": "node server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tajinder002/web-game-.git"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/Tajinder002/web-game-/issues"
+  },
+  "homepage": "https://github.com/Tajinder002/web-game-#readme",
+  "dependencies": {
+    "@fontsource/lilita-one": "^5.3.1",
+    "@fontsource/nunito": "^5.3.1",
+    "esbuild": "^0.25.12",
+    "peerjs": "^1.5.5",
+    "three": "^0.180.0",
+    "ws": "^8.23.2"
+  }
+}

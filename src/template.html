@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Cluck Royale</title>
+    <style>
+      /*STYLE*/
+    </style>
+  </head>
+  <body>
+    <canvas id="world"></canvas>
+    <div id="home">
+      <div id="logo" aria-label="Cluck Royale">
+        <svg class="crown" viewBox="0 0 100 78">
+          <path
+            d="M17 66 5 17 33 34 48 6 65 34 94 15 80 66Z"
+            fill="#ffb51b"
+            stroke="#102343"
+            stroke-width="9"
+            stroke-linejoin="round"
+          />
+          <path d="M15 30 34 44 48 15 64 43 84 29 74 52H23Z" fill="#ffe451" />
+        </svg>
+        <div data-text="CLUCK">CLUCK</div>
+        <div data-text="ROYALE">ROYALE</div>
+      </div>
+      <div id="choose">
+        <button
+          id="prev"
+          class="round"
+          aria-label="Previous character"
+          data-icon="left"
+        ></button>
+        <button
+          id="next"
+          class="round"
+          aria-label="Next character"
+          data-icon="right"
+        ></button>
+        <div id="character">Captain Cluck</div>
+      </div>
+      <main id="panel">
+        <section id="menu">
+          <h1><i data-icon="group"></i>Play with Friends</h1>
+          <label for="nick">Player name</label>
+          <div class="field">
+            <input
+              id="nick"
+              value="Nugget"
+              maxlength="15"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="Player name"
+            /><button
+              class="flat"
+              id="dice"
+              data-icon="dice"
+              aria-label="Random name"
+            ></button>
+          </div>
+          <button class="primary" id="create">
+            <i data-icon="plus"></i>Create Room
+          </button>
+          <button class="blue" id="join">
+            <i data-icon="enter"></i>Join Room
+          </button>
+          <div class="divider">or</div>
+          <button id="solo"><i data-icon="bot"></i>Play vs Bots</button>
+        </section>
+        <section id="joinPage" hidden>
+          <h1>Join Room</h1>
+          <label for="code">Room code</label>
+          <div class="field">
+            <input
+              id="code"
+              placeholder="ABC123"
+              maxlength="6"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          <button id="connect" class="primary">Join Game</button>
+          <button class="back">Back</button>
+        </section>
+        <section id="loading" hidden>
+          <h1>Connecting…</h1>
+          <p id="wait"></p>
+          <button class="back">Cancel</button>
+        </section>
+        <section id="lobby" hidden>
+          <label>Room code</label>
+          <button id="copy" class="field" title="Copy room code">
+            <span id="roomCode"></span><i data-icon="copy"></i>
+          </button>
+          <div id="members"></div>
+          <label id="fillLabel"
+            ><input id="fill" type="checkbox" /> Fill empty spots with
+            bots</label
+          >
+          <button id="start" class="primary">Start Match</button>
+          <p id="waiting"></p>
+          <button class="back">Leave Room</button>
+        </section>
+      </main>
+    </div>
+    <div id="game" hidden>
+      <canvas id="hud"></canvas>
+      <div id="stats"></div>
+      <div id="guide">
+        WASD Move　 •　 Click Shoot　 •　 Space Jump　 •　 1–3 Blasters　 •　 Q
+        Honk　 •　 Esc Menu
+      </div>
+      <div id="notice"></div>
+    </div>
+    <div id="tools">
+      <button
+        class="round"
+        id="audio"
+        aria-label="Toggle sound"
+        title="Toggle sound"
+      ></button>
+      <button
+        class="round"
+        id="help"
+        title="How to play"
+        aria-label="How to play"
+        data-icon="help"
+      ></button>
+    </div>
+    <div id="shade" hidden>
+      <section class="modal" id="instructions" hidden>
+        <h1>How to Play</h1>
+        <p>
+          Be the last bird standing! Stay inside the pink ring. Grab red crates
+          for health and blue ones for shields.
+        </p>
+        <div class="keys">
+          <b>W A S D</b> Move <b>Mouse</b> Aim left &amp; right
+          <b>Click / hold</b> Shoot <b>1 / 2 / 3</b> Switch blaster
+          <b>R</b> Reload <b>Shift</b> Sprint <b>Space</b> Jump <b>Q</b> Honk
+          &amp; dance <b>Esc</b> Release mouse
+        </div>
+        <p>
+          Share the six-character room code with up to seven friends. Keep the
+          host tab open.
+        </p>
+        <button id="got" class="primary">Got It</button>
+      </section>
+      <section class="modal" id="paused" hidden>
+        <h1>Match Menu</h1>
+        <p id="pauseText"></p>
+        <button class="primary" id="resume">Resume</button
+        ><button id="how">Controls</button
+        ><button class="back">Leave Match</button>
+      </section>
+      <section class="modal" id="result" hidden>
+        <h1 id="outcome"></h1>
+        <p id="win"></p>
+        <div id="leaderboard"></div>
+        <button class="primary" id="again">Play Again</button
+        ><button class="back">Main Menu</button>
+      </section>
+    </div>
+    <div id="toast" role="status" hidden></div>
+    <script>
+      /*SCRIPT*/
+    </script>
+  </body>
+</html>
