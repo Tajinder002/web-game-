@@ -1,3 +1,14 @@
+import {
+  move,
+  ceiling,
+  trace,
+  clearLine,
+  waypoint,
+  radius,
+  loot,
+  spawns,
+} from "./map.js";
+import { firstPlayer, sight, direction, pitchLimit } from "./aim.js";
 export const TAU = Math.PI * 2,
   distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 export const gear = [
@@ -7,7 +18,7 @@ export const gear = [
     delay: 0.19,
     power: 16,
     capacity: 16,
-    speed: 39,
+    speed: 58,
     spread: 0,
   },
   {
@@ -16,7 +27,7 @@ export const gear = [
     delay: 0.092,
     power: 8,
     capacity: 32,
-    speed: 34,
+    speed: 49,
     spread: 0.052,
   },
   {
@@ -25,33 +36,11 @@ export const gear = [
     delay: 0.77,
     power: 11,
     capacity: 5,
-    speed: 29,
+    speed: 37,
     spread: 0.105,
   },
 ];
-export const names = [
-  "Captain Cluck",
-  "Disco Duck",
-  "Punk Penguin",
-  "Ninja Nugget",
-];
-export const props = [],
-  spawns = [];
-for (let i = 0; i < 8; i++) {
-  const a = (i * TAU) / 8;
-  const point = (r, d = 0) => ({
-    x: r * Math.sin(a + d),
-    z: r * Math.cos(a + d),
-  });
-  spawns.push({ ...point(28), a: a + Math.PI });
-  props.push(
-    { ...point(23, 0.31), r: 0.65, type: "palm" },
-    { ...point(i % 2 ? 17 : 19, -0.16), r: 1.65, type: "rock" },
-    { ...point(12, 0.35), r: 1.27, type: "box" },
-    { ...point(32, -0.26), r: 0.66, type: "palm" },
-  );
-  if (i % 2) props.push({ ...point(6), r: 1.08, type: "box" });
-}
+export const names = ["Captain Rio", "Nova Pop", "Ace Dash", "Mochi"];
 export function newRound(roster, fill) {
   const list = roster.map((p) => ({ ...p }));
   const bots = [
@@ -74,6 +63,8 @@ export function newRound(roster, fill) {
   const players = list.map((p, i) => ({
     ...p,
     ...spawns[[0, 4, 2, 6, 1, 5, 3, 7][i]],
+    pitch: 0,
+    zoom: false,
     hp: 100,
     kills: 0,
     shield: 0,
@@ -88,17 +79,12 @@ export function newRound(roster, fill) {
     hit: 0,
     moving: false,
   }));
-  const drops = spawns.map((p, i) => ({
-    x: p.x * 0.55,
-    z: p.z * 0.55,
-    kind: i % 2 ? "heal" : "shield",
-    timer: 0,
-  }));
+  const drops = loot.map((d) => ({ ...d, timer: 0 }));
   return {
     players,
     drops,
     t: -3,
-    radius: 35,
+    radius,
     shots: [],
     serial: 0,
     events: [],
@@ -111,6 +97,8 @@ export function safeControls(v = {}) {
     x: axis(v.x),
     z: axis(v.z),
     a: Number.isFinite(v.a) ? v.a % TAU : 0,
+    pitch: pitchLimit(v.pitch),
+    zoom: !!v.zoom,
     fire: !!v.fire,
     jump: !!v.jump,
     run: !!v.run,
@@ -129,14 +117,20 @@ function botInput(s, p) {
     outside = Math.hypot(p.x, p.z) > s.radius - 3;
   const aim = Math.atan2(enemy.x - p.x, enemy.z - p.z);
   let a = aim + 0.15 * Math.sin(3 * t) + 0.13 * Math.cos(t * 1.5);
-  const walk = outside ? Math.atan2(-p.x, -p.z) : aim;
-  const go = outside || d > 10 ? 1 : d < 5 ? -0.5 : 0.15,
-    side = Math.sin(1.5 * t) * 0.85;
+  const goal = outside ? { x: 0, z: 0 } : enemy;
+  const dest = waypoint(p, goal, s.t);
+  const walk = Math.atan2(dest.x - p.x, dest.z - p.z);
+  const direct = dest === goal && !outside;
+  const go = !direct || d > 13 ? 1 : d < 6 ? -0.5 : 0.12;
+  const side = direct && d < 18 ? Math.sin(1.5 * t) * 0.8 : 0;
+  const visible =
+    d < 35 && clearLine({ ...p, y: p.y + 1.5 }, { ...enemy, y: enemy.y + 1.5 });
   return {
     x: Math.sin(walk) * go + Math.cos(walk) * side,
     z: Math.cos(walk) * go - Math.sin(walk) * side,
-    a,
-    fire: d < 23 && s.t > 3 && Math.sin(2 * t) > 0.35,
+    a: visible ? a : walk,
+    pitch: visible ? Math.atan2(enemy.y - p.y, d) : 0,
+    fire: visible && s.t > 3 && Math.sin(2 * t) > 0.35,
     gun: p.skin % 3,
     jump: Math.sin(2 * t) > 0.99,
     quack: Math.cos(t * 0.5) > 0.998,
@@ -168,32 +162,23 @@ export function tick(s, commands, dt) {
   if (s.over) return;
   s.t += dt;
   if (s.t < 0) return;
-  s.radius = Math.max(0, 35 - Math.max(0, s.t - 12) * 0.48);
+  s.radius = Math.max(0, radius - Math.max(0, s.t - 18) * 0.86);
   for (const d of s.drops) d.timer = Math.max(0, d.timer - dt);
   for (const p of s.players) {
     if (!p.hp) continue;
     const c = p.bot ? botInput(s, p) : commands[p.id] || {};
     if (c.a != null) p.a = c.a;
+    if (c.pitch != null) p.pitch = pitchLimit(c.pitch);
+    p.zoom = !!c.zoom;
     const vx = c.x || 0,
       vz = c.z || 0,
       len = Math.hypot(vx, vz),
-      step = (dt * (p.bot ? 4.1 : c.run ? 9.2 : 6.5)) / Math.max(1, len);
+      step =
+        (dt * (p.bot ? 5.6 : p.zoom ? 4.2 : c.run ? 11.4 : 7.4)) /
+        Math.max(1, len);
     p.moving = len > 0.02;
-    p.x += vx * step;
-    p.z += vz * step;
-    for (const o of props) {
-      const d = distance(p, o),
-        r = o.r + 0.55;
-      if (d < r) {
-        p.x += (p.x - o.x) * (r / d - 1);
-        p.z += (p.z - o.z) * (r / d - 1);
-      }
-    }
+    move(p, vx * step, vz * step);
     const dist = Math.hypot(p.x, p.z);
-    if (dist > 34.8) {
-      p.x *= 34.8 / dist;
-      p.z *= 34.8 / dist;
-    }
     if (dist > s.radius || !s.radius) {
       p.hp = Math.max(0, p.hp - dt * (s.radius ? 10 : 35));
       if (!p.hp) {
@@ -212,6 +197,11 @@ export function tick(s, commands, dt) {
     if (c.jump && !p.y) p.vy = 9;
     p.vy -= 23 * dt;
     p.y = Math.max(0, p.y + p.vy * dt);
+    const max = ceiling(p);
+    if (p.y >= max) {
+      p.y = max;
+      p.vy = Math.min(0, p.vy);
+    }
     for (const k of ["cd", "hit", "quack", "emote"])
       p[k] = Math.max(0, p[k] - dt);
     if (c.quack && !p.quack) {
@@ -234,42 +224,38 @@ export function tick(s, commands, dt) {
       p.cd = g.delay;
       event(s, "fire", p, String(p.gun));
       const spread = p.gun === 2 ? [-2, -1, 0, 1, 2] : [Math.random() * 2 - 1];
+      const aim = p.bot
+        ? { angle: p.a, elevation: p.pitch }
+        : sight(p, s.players);
       for (const mult of spread) {
-        const a = p.a + mult * g.spread;
+        const dir = direction(aim.angle + mult * g.spread, aim.elevation);
         s.shots.push({
           id: ++s.serial,
           owner: p.id,
           gun: p.gun,
           x: p.x,
           z: p.z,
-          y: 1.1 + p.y,
-          vx: Math.sin(a) * g.speed,
-          vz: Math.cos(a) * g.speed,
-          ttl: p.gun === 2 ? 0.55 : 1.05,
+          y: 1.48 + p.y,
+          vx: dir.x * g.speed,
+          vy: dir.y * g.speed,
+          vz: dir.z * g.speed,
+          ttl: p.gun === 2 ? 0.65 : 1.5,
         });
       }
     }
   }
   s.shots = s.shots.filter((b) => {
     b.ttl -= dt;
-    b.x += b.vx * dt;
-    b.z += b.vz * dt;
-    if (
-      b.ttl < 0 ||
-      props.some(
-        (o) => distance(o, b) < o.r + 0.1 && (o.type === "palm" || b.y < 2.28),
-      )
-    )
-      return false;
-    const victim = s.players.find(
-      (p) =>
-        p.hp &&
-        p.id !== b.owner &&
-        distance(p, b) < 0.86 &&
-        b.y >= p.y &&
-        b.y < p.y + 2.25,
-    );
-    if (!victim) return true;
+    if (b.ttl < 0) return false;
+    const delta = { x: b.vx * dt, y: b.vy * dt, z: b.vz * dt };
+    const wall = trace(b, delta, 1, 0.05);
+    const { player: victim } = firstPlayer(b, delta, wall, s.players, b.owner);
+    if (!victim) {
+      b.x += delta.x;
+      b.y += delta.y;
+      b.z += delta.z;
+      return wall === 1 && b.y > 0.04;
+    }
     const owner = s.players.find((p) => p.id === b.owner);
     hurt(
       s,

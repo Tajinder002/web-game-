@@ -1,15 +1,16 @@
 import * as T from "three";
-import { bird, group, ball } from "./art.js";
+import { avatar, ball } from "./art.js";
 import { scenery, beach, island } from "./world.js";
 import {
   names,
-  props,
   gear,
   newRound,
   tick,
   safeControls,
   distance,
 } from "./match.js";
+import { props, houses, radius, clearLine } from "./map.js";
+import { sight, pitchLimit } from "./aim.js";
 const $ = (id) => document.getElementById(id);
 const icons = {
   left: "M15 5l-7 7 7 7",
@@ -69,7 +70,7 @@ const sky = scenery(scene),
 let skin = 0,
   playing = false,
   arena;
-const models = names.map((_, i) => bird(menuScene.root, i));
+const models = names.map((_, i) => avatar(menuScene.root, i, true));
 function choose(i) {
   skin = (i + names.length) % names.length;
   models.forEach((m, k) => (m.root.visible = k === skin));
@@ -110,7 +111,7 @@ function draw(now) {
     models[skin].animate(t, false);
     menuScene.update(t);
   } else frame(t, dt);
-  sky(t, camera);
+  sky(t, camera, playing);
   renderer.render(scene, camera);
   requestAnimationFrame(draw);
 }
@@ -128,6 +129,8 @@ let net = null,
   peers = new Map(),
   counter = 0;
 let yaw = 0,
+  pitch = 0,
+  zoom = false,
   gun = 0,
   firing = false,
   held = {},
@@ -207,6 +210,7 @@ function home() {
   round = null;
   held = {};
   firing = false;
+  zoom = false;
   modal();
   document.exitPointerLock?.();
   if (arena) arena.root.visible = false;
@@ -369,9 +373,11 @@ function begin(state) {
   ending = pause = false;
   gun = 0;
   yaw = mine().a;
+  pitch = -0.085;
   commands = {};
   held = {};
   firing = false;
+  zoom = false;
   elapsed = packet = 0;
   modal();
   $("home").hidden = $("tools").hidden = true;
@@ -412,16 +418,29 @@ function finish() {
   modal("result");
   beep(won ? 430 : 255, 0.56, 0.12, won ? 970 : 95);
 }
+// Chromium can report the pointer warp as a large movement before capture.
+let locking = false;
 function lock() {
-  if (!document.pointerLockElement)
-    $("world")
-      .requestPointerLock?.()
-      ?.catch(() => {});
+  const surface = $("world");
+  if (document.pointerLockElement || locking || !surface.requestPointerLock)
+    return;
+  locking = true;
+  try {
+    surface.requestPointerLock()?.catch(() => {
+      locking = false;
+    });
+  } catch {
+    locking = false;
+  }
 }
+document.addEventListener("pointerlockerror", () => {
+  locking = false;
+});
 function openPause() {
   if (!playing || ending || pause) return;
   pause = true;
   firing = false;
+  zoom = false;
   held = {};
   document.exitPointerLock?.();
   $("pauseText").textContent = net
@@ -435,6 +454,7 @@ $("resume").onclick = () => {
   lock();
 };
 document.addEventListener("pointerlockchange", () => {
+  locking = false;
   if (!document.pointerLockElement) openPause();
 });
 addEventListener("keydown", (e) => {
@@ -455,29 +475,48 @@ addEventListener("keyup", (e) => (held[e.code] = false));
 addEventListener("blur", () => {
   held = {};
   firing = false;
+  zoom = false;
   if (!net) openPause();
 });
+$("world").oncontextmenu = (e) => e.preventDefault();
 $("world").onpointerdown = (e) => {
-  if (playing && !pause && !ending && e.button === 0) {
-    lock();
-    firing = true;
-  }
+  if (!playing || pause || ending) return;
+  if (e.button === 0 || e.button === 2) lock();
+  if (e.button === 0) firing = true;
+  if (e.button === 2) zoom = true;
 };
-addEventListener("pointerup", () => (firing = false));
+addEventListener("pointerup", (e) => {
+  if (e.button === 0) firing = false;
+  if (e.button === 2) zoom = false;
+});
 addEventListener("mousemove", (e) => {
-  if (playing && !pause && !ending && (document.pointerLockElement || firing))
-    yaw -= e.movementX * 0.0038;
+  if (
+    playing &&
+    !pause &&
+    !ending &&
+    !locking &&
+    (document.pointerLockElement || firing || zoom)
+  ) {
+    const scale = zoom ? 0.00167 : 0.00345;
+    yaw -= e.movementX * scale;
+    pitch = pitchLimit(pitch - e.movementY * scale);
+  }
 });
 function controls(dt) {
-  if (pause) return { a: yaw, gun };
+  if (pause) return { a: yaw, pitch, gun };
   const key = (k) => Number(!!held[k]);
   yaw += (key("ArrowLeft") - key("ArrowRight")) * dt * 2.65;
+  pitch = pitchLimit(
+    pitch + (key("ArrowUp") - key("ArrowDown")) * dt * (zoom ? 0.62 : 1.44),
+  );
   const f = key("KeyW") - key("KeyS"),
     r = key("KeyD") - key("KeyA");
   return {
     x: Math.sin(yaw) * f - Math.cos(yaw) * r,
     z: Math.cos(yaw) * f + Math.sin(yaw) * r,
     a: yaw,
+    pitch,
+    zoom,
     fire: firing || !!held.KeyF,
     quack: !!held.KeyQ,
     jump: !!held.Space,
@@ -525,7 +564,7 @@ function prepare() {
   feedEnd = 0;
   followId = myId;
   for (const p of round.players) {
-    const m = bird(arena.root, p.skin);
+    const m = avatar(arena.root, p.skin);
     m.root.position.set(p.x, 0, p.z);
     units.push(m);
   }
@@ -543,9 +582,7 @@ function paint(t, dt) {
       ? me
       : alive.find((p) => p.id === followId) || alive[0] || me;
   followId = target.id;
-  const a = me.hp ? yaw : target.a,
-    s = Math.sin(a),
-    c = Math.cos(a);
+  const a = me.hp ? yaw : target.a;
   const blend = hosting ? 1 : 1 - Math.exp(-dt * 27);
   arena.update(round, t);
   round.players.forEach((p, i) => {
@@ -553,35 +590,34 @@ function paint(t, dt) {
     m.root.visible = !!p.hp;
     m.root.position.x += (p.x - m.root.position.x) * blend;
     m.root.position.z += (p.z - m.root.position.z) * blend;
-    m.root.rotation.y = (p === me ? yaw : p.a) + 0.45;
+    m.root.rotation.y = p === me ? yaw : p.a;
     m.equip(p.gun);
-    m.animate(t, p.moving, p.y, p.emote > 0, p.hit > 0);
+    m.animate(
+      t,
+      p.moving,
+      p.y,
+      p.emote > 0,
+      p.hit > 0,
+      p === me ? pitch : p.pitch,
+      p === me ? zoom : p.zoom,
+      distance(target, p) > (zoom ? 54 : 32),
+    );
   });
   const focus = units[round.players.indexOf(target)].root.position;
-  // Shorten the follow camera near cover.
-  let back = 6.2;
-  for (const o of props) {
-    const dx = focus.x - o.x,
-      dz = focus.z - o.z,
-      dot = dx * s + dz * c;
-    if (dot <= 0 || dot > 9) continue;
-    const cross = Math.abs(dx * c - dz * s);
-    const rad = o.r + 0.28;
-    if (cross < rad)
-      back = Math.min(
-        back,
-        Math.max(0.5, dot - Math.sqrt(rad * rad - cross * cross)),
-      );
-  }
-  const close = back < 4.18;
-  if (close) units[round.players.indexOf(target)].root.visible = false;
-  const y = close ? 1.9 : Math.min(4.28, back * 0.7);
-  camera.position.set(
-    focus.x - s * back,
-    y + target.y * 0.57,
-    focus.z - c * back,
+  const cam = sight(
+    { ...target, x: focus.x, z: focus.z },
+    alive,
+    a,
+    me.hp ? pitch : target.pitch,
+    me.hp ? zoom : target.zoom,
   );
-  camera.lookAt(focus.x + 10 * s, 1.13 + target.y * 0.57, focus.z + 10 * c);
+  if (cam.hide) units[round.players.indexOf(target)].root.visible = false;
+  const fov = (me.hp ? zoom : target.zoom) ? 36 : 65;
+  camera.fov += (fov - camera.fov) * (1 - Math.exp(-23 * dt));
+  camera.updateProjectionMatrix();
+  const { origin: o, dir: v } = cam;
+  camera.position.set(o.x, o.y, o.z);
+  camera.lookAt(o.x + v.x, o.y + v.y, o.z + v.z);
   camera.updateMatrixWorld();
   while (bullets.length < round.shots.length) {
     const b = ball(
@@ -601,7 +637,7 @@ function paint(t, dt) {
     m.visible = !!b;
     if (b) {
       m.position.set(b.x, b.y, b.z);
-      m.rotation.y = Math.atan2(b.vx, b.vz);
+      m.lookAt(b.x + b.vx, b.y + b.vy, b.z + b.vz);
       m.material.color.set(gear[b.gun].color);
     }
   });
@@ -656,25 +692,16 @@ function paint(t, dt) {
     ctx.strokeText(str, x, y);
     ctx.fillText(str, x, y);
   }
-  let aimed = false;
+  const aimed = cam.aimed;
   for (const p of alive) {
-    if (p === target) continue;
-    const dx = p.x - target.x,
-      dz = p.z - target.z,
-      dist = distance(p, target);
-    const blocked = props.some((o) => {
-      const x = o.x - target.x,
-        z = o.z - target.z,
-        along = (x * dx + z * dz) / dist;
-      return (
-        along > 0 && along < dist && Math.abs(x * dz - z * dx) < dist * o.r
-      );
-    });
-    if (blocked) continue;
-    const proj = project(p.x, p.y + 2.82, p.z);
+    if (
+      p === target ||
+      distance(p, target) > 38 ||
+      !clearLine(o, { x: p.x, z: p.z, y: p.y + 1.8 })
+    )
+      continue;
+    const proj = project(p.x, p.y + 2.78, p.z);
     if (!proj) continue;
-    if (Math.abs(dx * c - dz * s) < 0.86 && dx * s + dz * c > 0) aimed = true;
-    if (dist > 28) continue;
     const [x, y] = proj;
     label(p.name, x, y - 9 * u, 15);
     panel(x - 24 * u, y - 5 * u, 48 * u, 6 * u, "#0d2347");
@@ -705,12 +732,15 @@ function paint(t, dt) {
     } else label(f.text, x, y, 24, f.type === "hit" ? "#ffbd38" : "#fcfa75");
   }
   if (me.hp) {
-    // Place the reticle on the horizontal firing line at a typical encounter distance.
-    const crossY =
-      project(target.x + 10 * s, target.y + 1.1, target.z + 10 * c)?.[1] ||
-      h / 2;
     ctx.save();
-    ctx.translate(w / 2, crossY);
+    ctx.translate(w / 2, h / 2);
+    if (zoom) {
+      ctx.beginPath();
+      ctx.arc(0, 0, 21 * u, 0, 2 * Math.PI);
+      ctx.lineWidth = 1.75 * u;
+      ctx.strokeStyle = "#102443ba";
+      ctx.stroke();
+    }
     ctx.shadowColor = "#102342";
     ctx.shadowBlur = 5;
     for (let i = 0; i < 4; i++) {
@@ -738,18 +768,31 @@ function paint(t, dt) {
   // North-up radar with a heading marker.
   ctx.save();
   ctx.scale(u, u);
+  const scale = 64 / radius;
   const radar = (x, z, r, color) => {
     ctx.beginPath();
     ctx.fillStyle = color;
-    ctx.arc(89 + x * 1.82, 89 + z * 1.82, r, 0, Math.PI * 2);
+    ctx.arc(89 + x * scale, 89 + z * scale, r, 0, Math.PI * 2);
     ctx.fill();
   };
   radar(0, 0, 72, "#102444");
   radar(0, 0, 68, "#e55487");
-  radar(0, 0, round.radius * 1.82, "#4f9b64");
-  for (const o of props) radar(o.x, o.z, o.r * 1.75, "#335761");
+  radar(0, 0, round.radius * scale, "#4f9b64");
+  for (const o of props) radar(o.x, o.z, o.r * scale, "#335761");
+  ctx.fillStyle = "#738998";
+  ctx.fillRect(86, 36, 6, 106);
+  ctx.fillRect(36, 86, 106, 6);
+  for (const g of houses) {
+    ctx.fillStyle = "#ffdaa4";
+    ctx.fillRect(
+      89 + (g.x - g.w / 2) * scale,
+      89 + (g.z - g.d / 2) * scale,
+      g.w * scale,
+      g.d * scale,
+    );
+  }
   for (const p of alive) if (p !== target) radar(p.x, p.z, 3.55, "#ff5252");
-  ctx.translate(89 + target.x * 1.82, 89 + target.z * 1.82);
+  ctx.translate(89 + target.x * scale, 89 + target.z * scale);
   ctx.rotate(-a);
   ctx.beginPath();
   ctx.moveTo(0, 9);
@@ -809,8 +852,8 @@ function paint(t, dt) {
     " Alive    •    " +
     me.kills +
     " KO    •    " +
-    (round.t < 12
-      ? "Ring in " + Math.ceil(12 - Math.max(0, round.t)) + "s"
+    (round.t < 18
+      ? "Ring in " + Math.ceil(18 - Math.max(0, round.t)) + "s"
       : "Ring closing");
   $("notice").textContent =
     round.t < 0
@@ -819,7 +862,7 @@ function paint(t, dt) {
         ? "Spectating " + target.name
         : outside
           ? "Get inside the ring!"
-          : !document.pointerLockElement && !firing
+          : !document.pointerLockElement && !firing && !zoom
             ? "Click to aim"
             : round.t < 1
               ? "Go!"

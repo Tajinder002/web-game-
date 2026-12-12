@@ -1,6 +1,8 @@
 # Cluck Royale
 
-A 3D last-bird-standing game for desktop Chrome. Pick a bird, blast eggs and dodge the pink ring on a tiny tropical island. Supports 2–8 friends, optional bots and offline solo practice.
+A 3D cartoon battle royale for desktop Chrome. Choose Captain Rio, Nova Pop, Ace Dash or Mochi. Explore two main streets and 20 colorful buildings on a tropical island. Each building has two entrances, open windows and a pickup on the ground floor. Upper floors are decorative. Supports 2–8 friends, optional bots and offline solo practice.
+
+![Captain Rio on the main street in Cluck Royale](docs/town.jpg)
 
 ## Play in Chrome
 
@@ -29,7 +31,8 @@ The included Node server serves the game and forwards WebSocket messages. It can
 | Action | Keyboard or mouse |
 | --- | --- |
 | Move | W A S D |
-| Aim horizontally | Mouse or left/right arrows |
+| Look and aim in any direction | Mouse or arrow keys |
+| Zoom over your shoulder | Hold right mouse button |
 | Fire | Hold left click or F |
 | Sprint and jump | Shift and Space |
 | Egg Blaster, Pea Popper, Corn Cannon | 1, 2, 3 |
@@ -37,7 +40,7 @@ The included Node server serves the game and forwards WebSocket messages. It can
 | Honk and dance | Q |
 | Release mouse / match menu | Esc |
 
-The reticle turns pink when a bird is lined up. Jump over incoming shots. Red boxes restore health, blue boxes add shields. The ring starts closing after 12 seconds. Stay inside it to survive. The last bird wins.
+The reticle turns pink when an opponent is in your line of fire. Release right click for a wider view. Jump over incoming shots. Red boxes restore health, blue boxes add shields. The ring starts closing after 18 seconds. Stay inside it to survive. The last player wins.
 
 ## Development
 
