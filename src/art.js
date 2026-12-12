@@ -444,7 +444,111 @@ export function avatar(parent, i, lobby = false) {
     grip.rotation.y = lobby ? 0.506 : 0;
     grip.position.y = zoom ? 0.643 : 0.534;
   }
-  return { root, animate, equip };
+  const accessories = group(pivot);
+  const crown = group(accessories, 0, 0.88, 0);
+  cylinder(crown, 0xffbf10, 0, 0, 0, 0.31, 0.273, 0.146);
+  for (let i = 0; i < 6; i++)
+    cylinder(
+      crown,
+      0xffe54e,
+      0.236 * Math.sin(i * 1.047),
+      0.117,
+      0.236 * Math.cos(i * 1.047),
+      0.009,
+      0.113,
+      0.183,
+    );
+  bake(crown);
+  const ears = group(accessories);
+  for (const d of [-1, 1]) {
+    ball(ears, white, d * 0.217, 1.039, 0, 0.123, 0.32, 0.115).rotation.z =
+      -d * 0.29;
+    ball(
+      ears,
+      0xff81a3,
+      d * 0.217,
+      1.039,
+      0.074,
+      0.079,
+      0.235,
+      0.066,
+    ).rotation.z = -d * 0.29;
+  }
+  bake(ears);
+  const shades = group(accessories);
+  for (const d of [-1, 1])
+    box(shades, 0x102538, d * 0.187, 0.27, 0.474, 0.345, 0.184, 0.076, 0.059);
+  box(shades, 0xffc224, 0, 0.31, 0.474, 0.112, 0.043, 0.031);
+  bake(shades);
+  const ch = group(root);
+  ball(ch, white, 0, 0.64, 0, 0.597, 0.574, 0.48);
+  ball(ch, white, 0, 1.117, 0.126, 0.493, 0.473, 0.438);
+  for (const d of [-1, 1]) {
+    ball(ch, ink, d * 0.183, 1.18, 0.541, 0.055, 0.081, 0.045);
+    ball(ch, orange, d * 0.196, 0.093, 0.099, 0.18, 0.091, 0.241);
+    ball(ch, 0xffce56, d * 0.497, 0.73, 0, 0.168, 0.277, 0.322);
+  }
+  ball(ch, orange, 0, 1.019, 0.567, 0.175, 0.087, 0.125);
+  ball(ch, red, 0, 1.586, 0.126, 0.109, 0.168, 0.231);
+  bake(ch);
+  const vest = box(body, 0x42d5ff, 0, 0.365, -0.49, 0.628, 0.66, 0.121, 0.055);
+  const hat = (n) => {
+    crown.visible = n === 1;
+    ears.visible = n === 2;
+    shades.visible = n === 3;
+  };
+  hat(0);
+  ch.visible = vest.visible = false;
+  root.traverse((m) => {
+    if (m.isMesh && !m.material.transparent) m.castShadow = true;
+  });
+  function pose(p, t, win) {
+    hat(p.hat);
+    pivot.scale.setScalar(p.giant ? 1.51 : 1);
+    vest.visible = p.shield > 0;
+    ch.visible = !!p.chick && !!p.hp;
+    ch.position.y = 0.08 * Math.abs(Math.sin(13 * t));
+    if (ch.visible) body.visible = far.visible = false;
+    const crawl = p.stance === "prone";
+    far.scale.y = p.scale;
+    body.scale.y = p.stance === "duck" ? 0.7 : 1;
+    body.rotation.y = p.slip ? t * 12 : win ? Math.sin(t * 5) * 0.935 : 0;
+    if (crawl) {
+      body.rotation.x = 1.37;
+      body.position.y = 0.36;
+      legs[0].rotation.x *= 0.25;
+      legs[1].rotation.x *= 0.25;
+    }
+    if (p.climb === 1) {
+      legs[0].rotation.x = Math.sin(t * 11) * 0.75;
+      legs[1].rotation.x = -legs[0].rotation.x;
+      grip.rotation.x = -1.36;
+    }
+    if (p.ride >= 0) {
+      body.position.y = 1.11;
+      legs[0].rotation.x = legs[1].rotation.x = -1.2;
+    }
+    if (p.fallen) {
+      const k = 1.7 - p.fallen,
+        fall = Math.min(1, k * 2.3);
+      body.visible = true;
+      far.visible = false;
+      body.rotation.z = fall * 1.56 + Math.sin(k * 12) * Math.exp(-k * 3);
+      body.position.y =
+        0.53 +
+        Math.max(0, 0.27 + 4 * k - 7 * k * k) +
+        Math.abs(Math.sin(10 * k)) * Math.exp(-3 * k);
+      body.rotation.y = k * 2.1;
+      grip.rotation.x = -fall * 1.41;
+      legs.forEach(
+        (l, i) =>
+          (l.rotation.x = (i ? 1 : -1) * Math.sin(k * 13) * Math.exp(-k * 1.7)),
+      );
+    }
+    shade.position.y = 0.083 + (p.ground || 0) - p.y;
+    shade.visible = !p.air && p.ride < 0;
+  }
+  return { root, animate, equip, pose, hat };
 }
 export function palm(parent, x, z, size = 1, lean = 0.22) {
   const root = group(parent, x, 0, z);
@@ -522,4 +626,28 @@ export function crate(root, x, y, z, r = 1) {
     box(side, 0xffbf62, 0, 0, 0.926, 2.07, 0.19, 0.08).rotation.z = 0.785;
   }
   return g;
+}
+
+// A camera-local model for the first-person view.
+export function hands(camera) {
+  const handle = group(camera);
+  const parts = [0, 1, 2].map((g) => {
+    const model = arms(0, g);
+    handle.add(model);
+    return model;
+  });
+  handle.scale.setScalar(0.33);
+  handle.rotation.y = Math.PI + 0.16;
+  handle.visible = false;
+  return (show, gun, t, p, zoom) => {
+    handle.visible = show;
+    if (!show) return;
+    parts.forEach((m, i) => (m.visible = i === gun));
+    handle.position.set(
+      zoom ? 0.044 : 0.119,
+      -(zoom ? 0.071 : 0.111) + (p.moving ? 0.006 * Math.sin(t * 15) : 0),
+      -0.123 + p.cd * 0.04,
+    );
+    handle.rotation.x = (p.reload ? 0.42 : 0) - 0.08;
+  };
 }

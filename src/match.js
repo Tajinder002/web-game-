@@ -1,6 +1,18 @@
 import {
-  move,
-  ceiling,
+  settings,
+  initExtras,
+  reset,
+  flight,
+  sameTeam,
+  hurt,
+  eliminate,
+  movePlayer,
+  worldStep,
+  event,
+  finishRound,
+} from "./rules.js";
+import {
+  panels,
   trace,
   clearLine,
   waypoint,
@@ -41,7 +53,8 @@ export const gear = [
   },
 ];
 export const names = ["Captain Rio", "Nova Pop", "Ace Dash", "Mochi"];
-export function newRound(roster, fill) {
+export function newRound(roster, fill, options = {}) {
+  const rules = settings(options);
   const list = roster.map((p) => ({ ...p }));
   const bots = [
     "Egg Sheeran",
@@ -52,7 +65,7 @@ export function newRound(roster, fill) {
     "Darth Waddle",
     "Chick Jagger",
   ];
-  while (fill && list.length < 8)
+  while (fill && list.length < rules.capacity)
     list.push({
       id: "bot" + list.length,
       name: bots[list.length - 1],
@@ -62,7 +75,13 @@ export function newRound(roster, fill) {
     });
   const players = list.map((p, i) => ({
     ...p,
-    ...spawns[[0, 4, 2, 6, 1, 5, 3, 7][i]],
+    home: rules.teams
+      ? {
+          x: ((i >> 1) - (Math.ceil(list.length / 2) - 1) * 0.5) * 1.57,
+          z: (i % 2 ? -1 : 1) * (rules.tdm ? 32 : 48),
+          a: i % 2 ? 0 : Math.PI,
+        }
+      : spawns[[0, 4, 2, 6, 1, 5, 3, 7][i]],
     pitch: 0,
     zoom: false,
     hp: 100,
@@ -80,7 +99,8 @@ export function newRound(roster, fill) {
     moving: false,
   }));
   const drops = loot.map((d) => ({ ...d, timer: 0 }));
-  return {
+  const s = {
+    rules,
     players,
     drops,
     t: -3,
@@ -90,6 +110,8 @@ export function newRound(roster, fill) {
     events: [],
     over: false,
   };
+  initExtras(s);
+  return s;
 }
 export function safeControls(v = {}) {
   const axis = (n) => (Number.isFinite(n) ? Math.max(-1, Math.min(1, n)) : 0);
@@ -99,6 +121,14 @@ export function safeControls(v = {}) {
     a: Number.isFinite(v.a) ? v.a % TAU : 0,
     pitch: pitchLimit(v.pitch),
     zoom: !!v.zoom,
+    first: !!v.first,
+    steer: axis(v.steer),
+    throttle: axis(v.throttle),
+    prone: !!v.prone,
+    crouch: !!v.crouch,
+    interact: !!v.interact,
+    action: typeof v.action === "string" ? v.action.slice(0, 12) : "",
+    seq: Number.isSafeInteger(v.seq) ? v.seq : 0,
     fire: !!v.fire,
     jump: !!v.jump,
     run: !!v.run,
@@ -110,18 +140,23 @@ export function safeControls(v = {}) {
 function botInput(s, p) {
   const t = s.t + p.phase;
   const enemy = s.players
-    .filter((e) => e.hp && p !== e)
+    .filter((e) => e.hp && !e.down && p !== e && !sameTeam(p, e) && !e.air)
     .sort((a, b) => distance(a, p) - distance(b, p))[0];
   if (!enemy) return {};
   const d = distance(p, enemy),
     outside = Math.hypot(p.x, p.z) > s.radius - 3;
   const aim = Math.atan2(enemy.x - p.x, enemy.z - p.z);
-  let a = aim + 0.15 * Math.sin(3 * t) + 0.13 * Math.cos(t * 1.5);
-  const goal = outside ? { x: 0, z: 0 } : enemy;
+  const error = [1.65, 1, 0.55][s.rules.difficulty];
+  let a = aim + (0.15 * Math.sin(3 * t) + 0.13 * Math.cos(t * 1.5)) * error;
+  const rescue = s.players.find(
+    (q) => q.down && sameTeam(q, p) && distance(q, p) < 22,
+  );
+  const goal = outside ? { x: 0, z: 0 } : rescue || enemy;
   const dest = waypoint(p, goal, s.t);
   const walk = Math.atan2(dest.x - p.x, dest.z - p.z);
   const direct = dest === goal && !outside;
-  const go = !direct || d > 13 ? 1 : d < 6 ? -0.5 : 0.12;
+  const go =
+    rescue && !outside ? 1 : !direct || d > 13 ? 1 : d < 6 ? -0.5 : 0.12;
   const side = direct && d < 18 ? Math.sin(1.5 * t) * 0.8 : 0;
   const visible =
     d < 35 && clearLine({ ...p, y: p.y + 1.5 }, { ...enemy, y: enemy.y + 1.5 });
@@ -130,126 +165,72 @@ function botInput(s, p) {
     z: Math.cos(walk) * go - Math.sin(walk) * side,
     a: visible ? a : walk,
     pitch: visible ? Math.atan2(enemy.y - p.y, d) : 0,
-    fire: visible && s.t > 3 && Math.sin(2 * t) > 0.35,
+    fire:
+      visible &&
+      s.t > 3 &&
+      Math.sin(2 * t) > [0.55, 0.35, 0.12][s.rules.difficulty],
     gun: p.skin % 3,
     jump: Math.sin(2 * t) > 0.99,
     quack: Math.cos(t * 0.5) > 0.998,
   };
 }
-function event(s, type, p, text = "") {
-  s.events.push({ i: ++s.serial, type, x: p.x, y: p.y || 0, z: p.z, text });
-  if (s.events.length > 10) s.events.shift();
-}
-function hurt(s, p, n, attacker) {
-  const loss = attacker ? Math.min(p.shield, n) : 0;
-  p.shield -= loss;
-  p.hp = Math.max(0, p.hp - n + loss);
-  p.hit = 0.16;
-  event(s, "hit", p, String(Math.ceil(n)));
-  if (!p.hp) {
-    if (attacker) attacker.kills++;
-    event(
-      s,
-      "poof",
-      p,
-      attacker
-        ? attacker.name + " scrambled " + p.name
-        : p.name + " got fried by the ring",
-    );
-  }
-}
 export function tick(s, commands, dt) {
   if (s.over) return;
   s.t += dt;
+  worldStep(s, dt);
   if (s.t < 0) return;
-  s.radius = Math.max(0, radius - Math.max(0, s.t - 18) * 0.86);
+  s.radius = s.rules.tdm
+    ? radius
+    : Math.max(0, radius - Math.max(0, s.t - 18) * 1.05);
   for (const d of s.drops) d.timer = Math.max(0, d.timer - dt);
   for (const p of s.players) {
-    if (!p.hp) continue;
+    if (p.left) continue;
+    if (!p.hp) {
+      p.fallen = Math.max(0, p.fallen - dt);
+      if (s.rules.tdm && (p.respawn -= dt) <= 0) {
+        reset(p, p.home);
+        p.ammo = gear.map((g) => g.capacity);
+      }
+      continue;
+    }
     const c = p.bot ? botInput(s, p) : commands[p.id] || {};
-    if (c.a != null) p.a = c.a;
-    if (c.pitch != null) p.pitch = pitchLimit(c.pitch);
-    p.zoom = !!c.zoom;
-    const vx = c.x || 0,
-      vz = c.z || 0,
-      len = Math.hypot(vx, vz),
-      step =
-        (dt * (p.bot ? 5.6 : p.zoom ? 4.2 : c.run ? 11.4 : 7.4)) /
-        Math.max(1, len);
-    p.moving = len > 0.02;
-    move(p, vx * step, vz * step);
-    const dist = Math.hypot(p.x, p.z);
-    if (dist > s.radius || !s.radius) {
-      p.hp = Math.max(0, p.hp - dt * (s.radius ? 10 : 35));
-      if (!p.hp) {
-        event(s, "poof", p, p.name + " became popcorn");
-        continue;
-      }
+    if (c.frame) {
+      // Acknowledge only inputs that were actually simulated.
+      p.ack = p.commandFrame === c.frame ? p.ack + 1 : c.frame;
+      p.commandFrame = c.frame;
     }
-    for (const d of s.drops) {
-      if (d.timer || distance(p, d) > 1.6) continue;
-      if (d.kind === "heal" && p.hp < 100) p.hp = Math.min(100, p.hp + 40);
-      else if (d.kind === "shield" && p.shield < 40) p.shield = 40;
-      else continue;
-      d.timer = 17;
-      event(s, "pickup", p, d.kind === "heal" ? "Fresh HP!" : "Bubble shield!");
-    }
-    if (c.jump && !p.y) p.vy = 9;
-    p.vy -= 23 * dt;
-    p.y = Math.max(0, p.y + p.vy * dt);
-    const max = ceiling(p);
-    if (p.y >= max) {
-      p.y = max;
-      p.vy = Math.min(0, p.vy);
-    }
-    for (const k of ["cd", "hit", "quack", "emote"])
-      p[k] = Math.max(0, p[k] - dt);
-    if (c.quack && !p.quack) {
-      p.quack = 3;
-      p.emote = 1.6;
-      event(s, "quack", p, "HONK!");
-    }
-    if (c.gun != null && c.gun !== p.gun) {
-      p.gun = c.gun;
-      p.reload = 0;
-    }
-    const g = gear[p.gun];
-    if (p.reload > 0) {
-      p.reload = Math.max(0, p.reload - dt);
-      if (!p.reload) p.ammo[p.gun] = g.capacity;
-    } else if (!p.ammo[p.gun] || (c.reload && p.ammo[p.gun] < g.capacity))
-      p.reload = 1.25;
-    else if (c.fire && !p.cd) {
-      p.ammo[p.gun]--;
-      p.cd = g.delay;
-      event(s, "fire", p, String(p.gun));
-      const spread = p.gun === 2 ? [-2, -1, 0, 1, 2] : [Math.random() * 2 - 1];
-      const aim = p.bot
-        ? { angle: p.a, elevation: p.pitch }
-        : sight(p, s.players);
-      for (const mult of spread) {
-        const dir = direction(aim.angle + mult * g.spread, aim.elevation);
-        s.shots.push({
-          id: ++s.serial,
-          owner: p.id,
-          gun: p.gun,
-          x: p.x,
-          z: p.z,
-          y: 1.48 + p.y,
-          vx: dir.x * g.speed,
-          vy: dir.y * g.speed,
-          vz: dir.z * g.speed,
-          ttl: p.gun === 2 ? 0.65 : 1.5,
-        });
-      }
-    }
+    stepPlayer(s, p, c, dt);
+  }
+  for (const p of s.players) {
+    if (!p.help) p.revive = 0;
+    p.help = false;
   }
   s.shots = s.shots.filter((b) => {
     b.ttl -= dt;
     if (b.ttl < 0) return false;
     const delta = { x: b.vx * dt, y: b.vy * dt, z: b.vz * dt };
-    const wall = trace(b, delta, 1, 0.05);
+    let wall = trace(b, delta, 1, 0.05),
+      index = -1;
+    for (let i = 0; i < panels.length; i++) {
+      const pane = panels[i];
+      if (
+        s.broken[i] ||
+        Math.abs(pane.x - b.x) > 3 ||
+        Math.abs(pane.z - b.z) > 3
+      )
+        continue;
+      const d = trace(b, delta, wall, 0.05, false, [pane]);
+      if (d < wall) {
+        wall = d;
+        index = i;
+      }
+    }
     const { player: victim } = firstPlayer(b, delta, wall, s.players, b.owner);
+    if (!victim && index >= 0) {
+      s.broken[index] = true;
+      event(s, "break", b, panels[index].door ? "CRACK!" : "TINK!");
+      return false;
+    }
     if (!victim) {
       b.x += delta.x;
       b.y += delta.y;
@@ -265,9 +246,79 @@ export function tick(s, commands, dt) {
     );
     return false;
   });
-  const alive = s.players.filter((p) => p.hp);
-  if (alive.length <= 1) {
-    s.over = true;
-    s.winner = alive[0]?.name || "";
+  finishRound(s);
+}
+
+// Guests use the same collision, flight, driving and animation rules immediately.
+// Only the host advances projectiles, damage, eliminations and scores.
+export function stepPlayer(s, p, c, dt, predict = false) {
+  if (c.a != null) p.a = c.a;
+  if (c.pitch != null) p.pitch = pitchLimit(c.pitch);
+  p.zoom = !!c.zoom;
+  p.first = !!c.first;
+  if (p.air) {
+    flight(s, p, c, dt);
+    return;
+  }
+  if (p.down && !predict) {
+    p.down -= dt;
+    if (p.down <= 0) {
+      eliminate(
+        s,
+        p,
+        s.players.find((q) => q.id === p.by),
+      );
+      return;
+    }
+  }
+  const blocked = movePlayer(s, p, c, dt);
+  if (!predict && (Math.hypot(p.x, p.z) > s.radius || !s.radius)) {
+    p.hp = Math.max(0, p.hp - dt * (s.radius ? 10 : 35));
+    if (!p.hp) {
+      p.hp = 1;
+      eliminate(s, p);
+      return;
+    }
+  }
+  if (p.down || blocked) return;
+  if (c.quack && !p.quack) {
+    p.quack = 3;
+    p.emote = 1.6;
+    event(s, "quack", p, "HONK!");
+  }
+  if (c.gun != null && c.gun !== p.gun) {
+    p.gun = c.gun;
+    p.reload = 0;
+  }
+  const g = gear[p.gun];
+  if (p.reload > 0) {
+    p.reload = Math.max(0, p.reload - dt);
+    if (!p.reload) p.ammo[p.gun] = g.capacity;
+  } else if (!p.ammo[p.gun] || (c.reload && p.ammo[p.gun] < g.capacity))
+    p.reload = 1.25;
+  else if (c.fire && !p.cd) {
+    p.ammo[p.gun]--;
+    p.cd = g.delay;
+    event(s, "fire", p, String(p.gun));
+    if (predict) return;
+    const spread = p.gun === 2 ? [-2, -1, 0, 1, 2] : [Math.random() * 2 - 1];
+    const aim = p.bot
+      ? { angle: p.a, elevation: p.pitch }
+      : sight(p, s.players);
+    for (const mult of spread) {
+      const dir = direction(aim.angle + mult * g.spread, aim.elevation);
+      s.shots.push({
+        id: ++s.serial,
+        owner: p.id,
+        gun: p.gun,
+        x: p.x,
+        z: p.z,
+        y: (p.first ? 1.88 : 1.48) * p.scale + p.y,
+        vx: dir.x * g.speed,
+        vy: dir.y * g.speed,
+        vz: dir.z * g.speed,
+        ttl: p.gun === 2 ? 0.65 : 1.5,
+      });
+    }
   }
 }

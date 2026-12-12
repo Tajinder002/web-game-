@@ -11,7 +11,15 @@ const app = http.createServer((req, res) => {
   res.setHeader("Content-Type", "text/html; charset=UTF-8");
   res.end(page);
 });
-const ws = new WebSocketServer({ server: app, maxPayload: 65536 }),
+const ws = new WebSocketServer({
+    server: app,
+    maxPayload: 65536,
+    perMessageDeflate: {
+      threshold: 1024,
+      serverNoContextTakeover: true,
+      clientNoContextTakeover: true,
+    },
+  }),
   rooms = new Map();
 let next = 0;
 ws.on("connection", (socket, req) => {
@@ -31,11 +39,15 @@ ws.on("connection", (socket, req) => {
     socket.on("message", (buf) => {
       try {
         const [to, data] = JSON.parse(buf);
-        const guest = guests.get(to);
-        if (!guest) return;
-        if (data === null) guest.close(4001, "Room unavailable.");
-        else if (guest.bufferedAmount < 150000)
-          guest.send(JSON.stringify(["data", "host", data]));
+        const payload = JSON.stringify(["data", "host", data]);
+        const realtime = data?.kind === "state" && !data.final;
+        for (const key of new Set(Array.isArray(to) ? to : [to])) {
+          const guest = guests.get(key);
+          if (!guest || guest.readyState !== 1) continue;
+          if (data === null) guest.close(4001, "Room unavailable.");
+          else if (!realtime || guest.bufferedAmount < 12288)
+            guest.send(payload);
+        }
       } catch {
         socket.close();
       }
@@ -47,6 +59,8 @@ ws.on("connection", (socket, req) => {
     if (room.guests.size >= 7) return reject("Room full.");
     room.guests.set(id, socket);
     function notify(type, data) {
+      if (room.host.readyState !== 1) return;
+      if (data?.kind === "move" && room.host.bufferedAmount > 8192) return;
       room.host.send(JSON.stringify([type, id, data]));
     }
     notify("new");

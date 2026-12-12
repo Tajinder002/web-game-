@@ -1,18 +1,30 @@
-import * as T from "three";
-import { avatar, ball } from "./art.js";
-import { scenery, beach, island } from "./world.js";
 import {
-  names,
-  gear,
-  newRound,
-  tick,
-  safeControls,
-  distance,
-} from "./match.js";
+  snapshot,
+  guestSync,
+  remoteInput,
+  expireInputs,
+  readyForUpdate,
+} from "./sync.js";
+import {
+  settings,
+  modes,
+  teams,
+  sameTeam,
+  exit,
+  items,
+  hint,
+  count,
+} from "./rules.js";
+import * as T from "three";
+import { avatar, ball, hands } from "./art.js";
+import { scenery, beach, island } from "./world.js";
+import { names, gear, newRound, tick, distance } from "./match.js";
 import { props, houses, radius, clearLine } from "./map.js";
 import { sight, pitchLimit } from "./aim.js";
 const $ = (id) => document.getElementById(id);
 const icons = {
+  settings: "M3 6h10m4 0h4M3 12h4m4 0h10M3 18h10m4 0h4M14 4v4M9 10v4m6 2v4",
+  full: "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5",
   left: "M15 5l-7 7 7 7",
   right: "M9 5l7 7-7 7",
   plus: "M12 4v16M4 12h16",
@@ -61,10 +73,12 @@ try {
 const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(36, 1, 0.05, 220);
 scene.fog = new T.Fog(0x9eefff, 30, 147);
-scene.add(new T.HemisphereLight(0xfffaff, 0xffe0cf, 1.83));
+const skyLight = new T.HemisphereLight(0xfffaff, 0xffe0cf, 1.83);
+scene.add(skyLight);
 const sun = new T.DirectionalLight(0xfff6de, 2.07);
 sun.position.set(-6, 10, 6);
-scene.add(sun);
+scene.add(sun, sun.target, camera);
+const fp = hands(camera);
 const sky = scenery(scene),
   menuScene = beach(scene);
 let skin = 0,
@@ -84,7 +98,11 @@ function resize() {
     h = innerHeight,
     tall = w <= h;
   renderer.setPixelRatio(
-    Math.min(devicePixelRatio, 1.6, 1920 / Math.max(w, h)),
+    Math.min(
+      devicePixelRatio,
+      [0.8, 1.25, 1.6, 2][$("quality").selectedIndex],
+      [980, 1600, 1920, 2560][$("quality").selectedIndex] / Math.max(w, h),
+    ),
   );
   renderer.setSize(w, h, false);
   $("hud").width = w;
@@ -92,7 +110,7 @@ function resize() {
   camera.clearViewOffset();
   camera.aspect = w / h;
   camera.fov = playing ? 62 : 36;
-  if (!playing) {
+  if (!playing || ending) {
     camera.position.set(0, 1.64, tall ? 14 : 8.3);
     camera.lookAt(0, 1.82, 0);
     camera.setViewOffset(w, h, tall ? 0 : w * 0.19, tall ? h * 0.25 : 0, w, h);
@@ -106,18 +124,55 @@ function draw(now) {
   const t = now * 0.001,
     dt = Math.min(0.25, (now - last) * 0.001);
   last = now;
-  if (!playing) {
+  if (!playing || ending) {
     models[skin].root.rotation.y = 0.36 + 0.094 * Math.sin(t * 1.4);
-    models[skin].animate(t, false);
+    const model = ending ? models.find((m) => m.root.visible) : models[skin];
+    model.animate(t, false, 0, ending);
+    if (ending) model.root.rotation.y = t * 2;
     menuScene.update(t);
   } else frame(t, dt);
-  sky(t, camera, playing);
+  const active = playing && !ending,
+    weather = active ? round.rules.weather : "sun";
+  const night =
+    weather === "night"
+      ? 1
+      : weather === "cycle"
+        ? 0.5 - 0.5 * Math.cos(Math.max(0, round.t) * 0.096)
+        : 0;
+  const rain = weather === "rain";
+  skyLight.intensity = 1.83 - 0.79 * night;
+  skyLight.color.set(0xfffaff).lerp(new T.Color(0x89a9ed), night);
+  const focus = active ? camera.position : new T.Vector3();
+  sun.target.position.copy(focus);
+  sun.position.copy(focus).add(new T.Vector3(-18, 30, 18));
+  sun.intensity = rain ? 1.24 : 2.07 - night * 1.06;
+  sun.color.set(0xfff6de).lerp(new T.Color(0x98befd), night);
+  scene.fog.color
+    .set(rain ? 0xabc5d0 : 0x9eefff)
+    .lerp(new T.Color(0x162d63), night);
+  scene.fog.far = active ? (rain ? 85 : 175) : 147;
+  sky(t, camera, active, night, rain);
+  const owner = active && mine();
+  fp(
+    active &&
+      first &&
+      owner.hp > 0 &&
+      !owner.air &&
+      owner.ride < 0 &&
+      !owner.down &&
+      !owner.chick,
+    gun,
+    t,
+    owner,
+    zoom,
+  );
   renderer.render(scene, camera);
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
 
 import { network, randomCode, relay } from "./net.js";
+let sync, matchId, updateNo, sent;
 let net = null,
   hosting = true,
   roster = [],
@@ -180,8 +235,9 @@ $("dice").onclick = () => {
     pick(["Disco", "Spicy", "Goofy", "Turbo", "Lord", "Chilli"]) +
     pick(["Egg", "Nugget", "Waffle", "Beak", "Pickle", "Paneer"]);
 };
-function profile(name, index, id) {
+function profile(name, index, id, hat = 0) {
   return {
+    hat: [0, 1, 2, 3].includes(hat) ? hat : 0,
     name:
       String(name || "")
         .trim()
@@ -191,7 +247,7 @@ function profile(name, index, id) {
   };
 }
 function self() {
-  return profile($("nick").value, skin, "0");
+  return profile($("nick").value, skin, "0", $("hat").selectedIndex);
 }
 function row(parent, left, right) {
   const r = document.createElement("div");
@@ -206,6 +262,11 @@ function row(parent, left, right) {
 function home() {
   playing = false;
   ending = false;
+  $("shade").classList.remove("celebrate");
+  $("logo").hidden = false;
+  choose(skin);
+  models[skin].hat($("hat").selectedIndex);
+  $("pack").hidden = $("board").hidden = true;
   pause = false;
   round = null;
   held = {};
@@ -242,24 +303,33 @@ function showLobby() {
   page("lobby");
   $("roomCode").textContent = room;
   $("members").replaceChildren();
-  for (const p of roster)
+  const opts = hosting ? rules : remoteRules || rules;
+  modeButton("lobbyMode", opts, hosting);
+  $("lobbyMode").disabled = !hosting;
+  for (const [i, p] of roster.entries())
     row(
       $("members"),
       p.name + (p.id === myId ? " (you)" : ""),
-      p.id === "0" ? "Host" : names[p.skin],
+      opts.teams ? teams[i % 2] : p.id === "0" ? "Host" : names[p.skin],
     );
   $("fillLabel").hidden = $("start").hidden = !hosting;
-  const enough = roster.length > 1 || $("fill").checked;
+  const enough =
+    roster.length <= opts.capacity &&
+    ($("fill").checked ||
+      (opts.mode === "royale" || opts.tdm
+        ? roster.length >= 2
+        : roster.length === opts.capacity));
   $("start").disabled = !enough;
   $("waiting").textContent = hosting
     ? enough
       ? ""
-      : "Invite a friend or add bots."
+      : "Invite more friends or fill with bots."
     : "Waiting for the host to start…";
 }
 function updateLobby() {
   showLobby();
-  for (const [key, id] of peers) net.send(key, { kind: "lobby", roster, id });
+  for (const [key, id] of peers)
+    net.send(key, { kind: "lobby", roster, id, rules });
 }
 $("fill").onchange = updateLobby;
 $("copy").onclick = async () => {
@@ -315,32 +385,59 @@ function connect(host, code) {
       if (!playing) updateLobby();
       else if (!round.over) {
         const p = round.players.find((p) => p.id === id);
-        if (p) p.hp = 0;
+        if (p) {
+          exit(round, p);
+          p.left = true;
+          p.hp = 0;
+          p.down = 0;
+        }
         toast("A player left the match.");
       }
     },
     data(key, m) {
       if (!m || typeof m !== "object") return;
+      if (m.kind === "ping") {
+        net.send(key, { kind: "pong", ts: m.ts });
+        return;
+      }
+      if (m.kind === "pong") {
+        ping = Math.max(0, Math.round(performance.now() - m.ts));
+        return;
+      }
       if (host) {
         if (m.kind === "hello" && !peers.has(key)) {
-          if (playing || roster.length >= 8) {
+          if (playing || roster.length >= rules.capacity) {
             net.send(key, { kind: "busy" });
             return;
           }
           const id = String(++counter);
           peers.set(key, id);
-          roster.push(profile(m.name, m.skin, id));
+          roster.push(profile(m.name, m.skin, id, m.hat));
           updateLobby();
-        } else if (m.kind === "move" && peers.has(key) && playing && m.input)
-          commands[peers.get(key)] = safeControls(m.input);
+        } else if (
+          m.kind === "move" &&
+          peers.has(key) &&
+          playing &&
+          m.input &&
+          m.matchId === matchId
+        )
+          commands[peers.get(key)] = remoteInput(m, performance.now());
       } else if (m.kind === "lobby") {
         roster = m.roster;
+        remoteRules = m.rules;
         myId = m.id;
         showLobby();
       } else if (m.kind === "busy") leave("Room full or match in progress.");
-      else if (m.kind === "start") begin(m.state);
-      else if (m.kind === "state" && playing) {
-        round = m.state;
+      else if (m.kind === "start") {
+        matchId = m.matchId;
+        begin(m.state);
+      } else if (
+        m.kind === "state" &&
+        playing &&
+        !ending &&
+        m.matchId === matchId
+      ) {
+        round = m.final ? m.state : sync.receive(round, m);
         if (round.over && !ending) finish();
       }
     },
@@ -348,17 +445,38 @@ function connect(host, code) {
 }
 function broadcast(kind) {
   if (!net || !hosting) return;
-  for (const key of peers.keys()) net.send(key, { kind, state: round });
+  if (!peers.size) return;
+  const now = performance.now();
+  const final = round.over,
+    full = kind === "start" || final;
+  const keys = [];
+  for (const [key, id] of peers) {
+    if (full || readyForUpdate(sent.get(key), commands[id]?.seen || 0, now))
+      keys.push(key);
+  }
+  if (!keys.length) return;
+  const n = ++updateNo;
+  if (
+    net.send(keys, {
+      kind,
+      matchId,
+      n,
+      final,
+      state: full ? round : snapshot(round),
+    })
+  ) {
+    for (const key of keys) sent.set(key, { n, time: now });
+  }
 }
 $("start").onclick = () => {
   if (hosting) {
-    begin(newRound(roster, $("fill").checked));
+    begin(newRound(roster, $("fill").checked, rules));
     broadcast("start");
   }
 };
 $("solo").onclick = () => {
   roster = [self()];
-  begin(newRound(roster, true));
+  begin(newRound(roster, true, rules));
 };
 $("again").onclick = () => {
   if (!net) $("solo").click();
@@ -369,11 +487,34 @@ const mine = () => round.players.find((p) => p.id === myId);
 function begin(state) {
   if (!arena) arena = island(scene);
   round = state;
+  if (hosting) {
+    matchId = randomCode();
+    updateNo = 0;
+    sent = new Map();
+    sync = null;
+  } else
+    sync = guestSync(round, myId, (type, text) => {
+      if (type === "fire")
+        beep([615, 990, 271][text], 0.105, 0.042, 110, "triangle");
+      if (type === "quack") honkSound();
+    });
+  $("shade").classList.remove("celebrate");
+  $("pack").hidden = $("board").hidden = true;
+  jumpPending = false;
+  first = false;
+  seq = 0;
+  action = "";
+  news = [];
+  ping = null;
+  stickX = stickY = 0;
+  $("guide").textContent = round.rules.plane
+    ? "Space • Jump from plane　 WASD • Steer　 Shift • Fast descent"
+    : "WASD Move　 •　 E Use　 •　 V View　 •　 I Bag　 •　 Tab Scores　 •　 Esc Menu";
   playing = true;
   ending = pause = false;
   gun = 0;
-  yaw = mine().a;
-  pitch = -0.085;
+  yaw = round.rules.plane ? Math.PI : mine().a;
+  pitch = round.rules.plane ? -0.36 : -0.085;
   commands = {};
   held = {};
   firing = false;
@@ -395,7 +536,22 @@ function finish() {
   ending = true;
   pause = false;
   document.exitPointerLock?.();
-  const won = mine().hp > 0;
+  const won = round.rules.teams
+    ? mine().team === round.winningTeam
+    : mine().hp > 0;
+  $("game").hidden = true;
+  arena.root.visible = false;
+  menuScene.root.visible = true;
+  const champion =
+    round.players.find((p) =>
+      round.rules.teams ? p.team === round.winningTeam : p.hp,
+    ) || mine();
+  models.forEach((m, i) => {
+    m.root.visible = i === champion.skin;
+    if (m.root.visible) m.hat(champion.hat);
+  });
+  $("shade").classList.add("celebrate");
+  resize();
   $("outcome").textContent = won
     ? "Winner Winner!"
     : round.winner
@@ -421,6 +577,7 @@ function finish() {
 // Chromium can report the pointer warp as a large movement before capture.
 let locking = false;
 function lock() {
+  if ($("mobile").checked) return;
   const surface = $("world");
   if (document.pointerLockElement || locking || !surface.requestPointerLock)
     return;
@@ -439,6 +596,8 @@ document.addEventListener("pointerlockerror", () => {
 function openPause() {
   if (!playing || ending || pause) return;
   pause = true;
+  $("pack").hidden = $("board").hidden = true;
+  stickX = stickY = 0;
   firing = false;
   zoom = false;
   held = {};
@@ -455,11 +614,14 @@ $("resume").onclick = () => {
 };
 document.addEventListener("pointerlockchange", () => {
   locking = false;
-  if (!document.pointerLockElement) openPause();
+  if (!document.pointerLockElement && $("pack").hidden) openPause();
 });
 addEventListener("keydown", (e) => {
   if (e.code === "Escape") {
-    if (!$("instructions").hidden) $("got").click();
+    if (!$("preferences").hidden) $("save").click();
+    else if (!$("setup").hidden) $("apply").click();
+    else if (!$("pack").hidden) keyAction("KeyI");
+    else if (!$("instructions").hidden) $("got").click();
     else if (playing && !ending) {
       if (pause) $("resume").click();
       else openPause();
@@ -467,11 +629,15 @@ addEventListener("keydown", (e) => {
     return;
   }
   if (!playing || ending || pause) return;
-  if (e.code === "Space") e.preventDefault();
+  if (["Space", "Tab"].includes(e.code)) e.preventDefault();
+  if (!e.repeat) keyAction(e.code);
   held[e.code] = true;
   if (/^Digit[123]$/.test(e.code)) gun = Number(e.code.at(-1)) - 1;
 });
-addEventListener("keyup", (e) => (held[e.code] = false));
+addEventListener("keyup", (e) => {
+  held[e.code] = false;
+  if (e.code === "Tab") $("board").hidden = true;
+});
 addEventListener("blur", () => {
   held = {};
   firing = false;
@@ -481,6 +647,11 @@ addEventListener("blur", () => {
 $("world").oncontextmenu = (e) => e.preventDefault();
 $("world").onpointerdown = (e) => {
   if (!playing || pause || ending) return;
+  if (e.pointerType === "touch") {
+    touchLook = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    $("world").setPointerCapture(e.pointerId);
+    return;
+  }
   if (e.button === 0 || e.button === 2) lock();
   if (e.button === 0) firing = true;
   if (e.button === 2) zoom = true;
@@ -497,21 +668,335 @@ addEventListener("mousemove", (e) => {
     !locking &&
     (document.pointerLockElement || firing || zoom)
   ) {
-    const scale = zoom ? 0.00167 : 0.00345;
+    const scale = ((zoom ? 0.00167 : 0.00345) * $("sensitivity").value) / 100;
     yaw -= e.movementX * scale;
     pitch = pitchLimit(pitch - e.movementY * scale);
   }
 });
+let jumpPending = false,
+  first = false,
+  seq = 0,
+  action = "",
+  stickX = 0,
+  stickY = 0,
+  remoteRules,
+  ping,
+  prevPing = 0,
+  frameCount = 0,
+  fps = 0,
+  fpsTime = 0,
+  news = [],
+  touchLook = null;
+let rules = readRules();
+function readRules() {
+  return settings({
+    mode: $("mode").value,
+    difficulty: +$("difficulty").value,
+    weather: $("weather").value,
+    plane: $("plane").checked,
+    giant: $("giant").checked,
+    target: +$("goal").value,
+  });
+}
+function modeButton(id, r, change) {
+  $(id).replaceChildren(document.createTextNode(modes[r.mode][0]));
+  const tag = document.createElement("span");
+  tag.textContent = change ? "Match setup ›" : r.capacity + " slots";
+  $(id).append(tag);
+}
+function describe() {
+  const r = readRules();
+  $("description").textContent = r.tdm
+    ? "Two teams race to the KO target. Respawn in 4 seconds. Three-minute limit."
+    : r.mode === "royale"
+      ? "Up to eight players. Last one inside the ring wins."
+      : "Two teams. Last team standing wins. Fill spare places with bots or invite friends.";
+  $("goalLabel").hidden = !r.tdm;
+  $("planeLabel").hidden = r.tdm;
+}
+$("mode").onchange = describe;
+$("configure").onclick = $("lobbyMode").onclick = () => {
+  describe();
+  modal("setup");
+};
+$("apply").onclick = () => {
+  const next = readRules();
+  if (roster.length > next.capacity)
+    return toast("Choose a mode with room for everyone.");
+  rules = next;
+  modeButton("configure", rules, true);
+  modal();
+  if (net && hosting) updateLobby();
+};
+$("mobile").checked =
+  matchMedia("(pointer:coarse)").matches || navigator.maxTouchPoints > 0;
+if ($("mobile").checked) $("quality").selectedIndex = 0;
+const prefIds = ["sensitivity", "hat", "quality", "metrics", "mobile"];
+try {
+  const prefs = JSON.parse(localStorage.getItem("cluck2") || "{}");
+  for (const id of prefIds)
+    if (id in prefs)
+      $(id)[$(id).type === "checkbox" ? "checked" : "value"] = prefs[id];
+} catch {}
+function applyPrefs() {
+  const level = $("quality").selectedIndex;
+  renderer.shadowMap.enabled = level >= 2;
+  renderer.shadowMap.type = T.PCFShadowMap;
+  sun.castShadow = level >= 2;
+  const size = level === 3 ? 2048 : 1024;
+  if (sun.shadow.map && sun.shadow.mapSize.width !== size) {
+    sun.shadow.map.dispose();
+    sun.shadow.map = null;
+  }
+  sun.shadow.mapSize.set(size, size);
+  sun.shadow.normalBias = 0.04;
+  Object.assign(sun.shadow.camera, {
+    left: -26,
+    right: 26,
+    bottom: -26,
+    top: 26,
+    near: 0.1,
+    far: 100,
+  });
+  sun.shadow.camera.updateProjectionMatrix();
+  document.body.classList.toggle("touch", $("mobile").checked);
+  $("touch").hidden = !$("mobile").checked;
+  models.forEach((m) => m.hat($("hat").selectedIndex));
+  $("sval").textContent = $("sensitivity").value + "%";
+  resize();
+}
+$("settings").onclick = $("options").onclick = () => {
+  $("hatLabel").hidden = playing || !!net;
+  modal("preferences");
+};
+$("sensitivity").oninput = () =>
+  ($("sval").textContent = $("sensitivity").value + "%");
+$("save").onclick = () => {
+  applyPrefs();
+  modal(pause ? "paused" : "");
+  try {
+    localStorage.setItem(
+      "cluck2",
+      JSON.stringify(
+        Object.fromEntries(
+          prefIds.map((id) => [
+            id,
+            $(id).type === "checkbox" ? $(id).checked : $(id).value,
+          ]),
+        ),
+      ),
+    );
+  } catch {}
+};
+$("full").onclick = $("full2").onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {
+    toast("Fullscreen is unavailable in this browser.");
+  }
+};
+applyPrefs();
+modeButton("configure", rules, true);
+function keyAction(code) {
+  if (!playing || ending || pause) return;
+  if (code === "KeyV") first = !first;
+  if (code === "Space" && mine().air === 2) jumpPending = true;
+  if (code === "KeyI") {
+    $("pack").hidden = !$("pack").hidden;
+    firing = zoom = false;
+    held = {};
+    if (!$("pack").hidden) {
+      stickX = stickY = 0;
+      document.exitPointerLock?.();
+    } else lock();
+  }
+  if (code === "Tab") $("board").hidden = false;
+  if (["BracketLeft", "BracketRight", "swap"].includes(code)) {
+    if (mine().hp) {
+      if (code === "swap") gun = (gun + 1) % 3;
+      return;
+    }
+    const alive = round.players.filter((p) => p.hp);
+    const i = alive.findIndex((p) => p.id === followId);
+    followId =
+      alive[
+        (i + (code === "BracketLeft" ? -1 : 1) + alive.length) % alive.length
+      ]?.id;
+  }
+  if (/^Digit[123]$/.test(code)) gun = +code.at(-1) - 1;
+  const item = {
+    KeyE: "interact",
+    Digit4: "kit",
+    Digit5: "armor",
+    Digit6: "peel",
+    Digit7: "chick",
+  }[code];
+  if (item) {
+    action = item;
+    seq++;
+  }
+}
+const stick = $("stick");
+let stickId = null;
+function steer(e) {
+  if (stickId !== e.pointerId) return;
+  const rect = stick.getBoundingClientRect();
+  const dx = e.clientX - rect.x - rect.width / 2,
+    dy = e.clientY - rect.y - rect.height / 2;
+  const mag = Math.max(0.42 * rect.width, Math.hypot(dx, dy));
+  stickX = dx / mag;
+  stickY = -dy / mag;
+  stick.firstElementChild.style.transform =
+    "translate(" + stickX * 66 + "%," + -stickY * 66 + "%)";
+}
+stick.onpointerdown = (e) => {
+  stickId = e.pointerId;
+  stick.setPointerCapture(stickId);
+  steer(e);
+};
+stick.onpointermove = steer;
+stick.onlostpointercapture = () => {
+  stickId = null;
+  stickX = stickY = 0;
+  stick.firstElementChild.style.transform = "";
+};
+for (const b of $("touch").querySelectorAll("button")) {
+  const key = b.dataset.key;
+  b.onpointerdown = (e) => {
+    e.preventDefault();
+    b.setPointerCapture(e.pointerId);
+    if (key === "Escape") {
+      openPause();
+      return;
+    }
+    if (key === "zoom") {
+      zoom = !zoom;
+      return;
+    }
+    held[key] = true;
+    keyAction(key);
+  };
+  b.onlostpointercapture = () => {
+    held[key] = false;
+    if (key === "Tab") $("board").hidden = true;
+  };
+}
+$("world").addEventListener("pointermove", (e) => {
+  if (!touchLook || e.pointerId !== touchLook.id || pause) return;
+  const k = ((zoom ? 0.0028 : 0.006) * $("sensitivity").value) / 100;
+  yaw -= (e.clientX - touchLook.x) * k;
+  pitch = pitchLimit(pitch - (e.clientY - touchLook.y) * k);
+  touchLook.x = e.clientX;
+  touchLook.y = e.clientY;
+});
+$("world").onlostpointercapture = () => (touchLook = null);
+function dashboard(t, me, alive) {
+  frameCount++;
+  if (t - fpsTime >= 0.65) {
+    fps = Math.round(frameCount / (t - fpsTime));
+    frameCount = 0;
+    fpsTime = t;
+  }
+  if (net && t - prevPing > 1.5) {
+    const msg = { kind: "ping", ts: performance.now() };
+    prevPing = t;
+    if (hosting) {
+      const key = peers.keys().next().value;
+      if (key) net.send(key, msg);
+    } else net.send("host", msg);
+  }
+  $("perf").hidden = !$("metrics").checked;
+  $("perf").textContent =
+    fps + " FPS  •  " + (net ? (ping == null ? "…" : ping + " ms") : "Offline");
+  const context = hint(round, me);
+
+  $("hint").textContent = !me.hp
+    ? ""
+    : me.slip
+      ? "Slipped!"
+      : me.revive
+        ? "Reviving " + Math.round((me.revive / 1.65) * 100) + "%"
+        : context
+          ? (me.down || me.air === 1
+              ? ""
+              : me.air === 2
+                ? $("mobile").checked
+                  ? "Jump · "
+                  : "Space · "
+                : $("mobile").checked
+                  ? "Use · "
+                  : "E · ") + context
+          : me.chick
+            ? "Chicken dash · " + Math.ceil(me.chick)
+            : "";
+  if (!$("board").hidden) {
+    $("board").innerHTML = "<h1>Leaderboard</h1>";
+    for (const p of [...round.players].sort((a, b) => b.kills - a.kills))
+      row(
+        $("board"),
+        (p.team == null ? "" : teams[p.team] + " • ") + p.name,
+        p.kills + " KO · " + p.deaths + " out",
+      );
+  }
+  if (!$("pack").hidden) {
+    const hash = JSON.stringify([me.bag, me.bagSize]);
+    if ($("pack").dataset.hash !== hash) {
+      $("pack").dataset.hash = hash;
+      $("pack").innerHTML =
+        "<h1>Backpack · " + count(me) + " / " + me.bagSize + "</h1>";
+      const keys = Object.keys(items);
+      for (const [i, k] of [...keys, "close"].entries()) {
+        const b = document.createElement("button");
+        b.textContent =
+          k === "close"
+            ? "Back to match"
+            : i + 4 + "  " + items[k] + " × " + me.bag[k];
+        b.disabled = k !== "close" && !me.bag[k];
+        b.onclick = () => {
+          if (k !== "close") keyAction("Digit" + (i + 4));
+          keyAction("KeyI");
+        };
+        $("pack").append(b);
+      }
+    }
+  }
+  news = news.filter((n) => n.until > t);
+  $("feed").textContent = news
+    .slice(-3)
+    .map((n) => n.text)
+    .join("\n");
+}
+
 function controls(dt) {
-  if (pause) return { a: yaw, pitch, gun };
+  if (pause || !$("pack").hidden)
+    return { a: yaw, pitch, gun, first, seq, action };
   const key = (k) => Number(!!held[k]);
   yaw += (key("ArrowLeft") - key("ArrowRight")) * dt * 2.65;
   pitch = pitchLimit(
     pitch + (key("ArrowUp") - key("ArrowDown")) * dt * (zoom ? 0.62 : 1.44),
   );
-  const f = key("KeyW") - key("KeyS"),
-    r = key("KeyD") - key("KeyA");
+  const f = key("KeyW") - key("KeyS") + stickY,
+    r = key("KeyD") - key("KeyA") + stickX;
+  const me = mine();
+  if (me.air !== 2) jumpPending = false;
+  if (me.ride >= 0) yaw = round.vehicles[me.ride].a;
+  if (
+    me.air === 0 &&
+    round.rules.plane &&
+    $("guide").textContent.includes("Steer")
+  )
+    $("guide").textContent =
+      "E Use　 •　 V View　 •　 I Bag　 •　 C Crouch　 •　 Tab Scores　 •　 Esc Menu";
   return {
+    seq,
+    action,
+    first,
+    steer: r,
+    throttle: f,
+    crouch: !!held.KeyC,
+    prone: !!held.KeyZ,
+    interact: !!held.KeyE,
     x: Math.sin(yaw) * f - Math.cos(yaw) * r,
     z: Math.cos(yaw) * f + Math.sin(yaw) * r,
     a: yaw,
@@ -519,8 +1004,12 @@ function controls(dt) {
     zoom,
     fire: firing || !!held.KeyF,
     quack: !!held.KeyQ,
-    jump: !!held.Space,
-    run: !!(held.ShiftLeft || held.ShiftRight),
+    jump: !!held.Space || jumpPending,
+    run: !!(
+      held.ShiftLeft ||
+      held.ShiftRight ||
+      Math.hypot(stickX, stickY) > 0.9
+    ),
     reload: !!held.KeyR,
     gun,
   };
@@ -528,22 +1017,24 @@ function controls(dt) {
 function frame(t, dt) {
   if (ending || (pause && !net)) return;
   const input = controls(dt);
-  packet += dt;
   if (hosting) {
+    packet += dt;
     commands[myId] = input;
+    if (net) expireInputs(commands, performance.now());
     elapsed += dt;
     while (elapsed >= 1 / 60) {
       tick(round, commands, 1 / 60);
       elapsed -= 1 / 60;
     }
-    if (packet >= 0.05 || round.over) {
+    if (packet >= 1 / 15 || round.over) {
       broadcast("state");
-      packet = 0;
+      packet %= 1 / 15;
     }
-    if (round.over) finish();
-  } else if (packet >= 1 / 30) {
-    net.send("host", { kind: "move", input });
-    packet = 0;
+    if (round.over) return finish();
+  } else {
+    elapsed = sync.update(round, input, elapsed + dt, (m) =>
+      net.send("host", { ...m, matchId }),
+    );
   }
   paint(t, dt);
 }
@@ -553,15 +1044,13 @@ const ctx = $("hud").getContext("2d"),
   bullets = [],
   particles = [];
 let lastEvent = 0,
-  feed = "",
-  feedEnd = 0,
   followId;
 function prepare() {
   for (const m of units) arena.root.remove(m.root);
   units.length = 0;
   particles.length = 0;
   lastEvent = 0;
-  feedEnd = 0;
+
   followId = myId;
   for (const p of round.players) {
     const m = avatar(arena.root, p.skin);
@@ -575,6 +1064,10 @@ function project(x, y, z) {
   if (pos.z > 1 || pos.z < 0) return null;
   return [((pos.x + 1) * innerWidth) / 2, ((1 - pos.y) * innerHeight) / 2];
 }
+function honkSound() {
+  beep(345, 0.24, 0.085, 540, "sawtooth");
+  setTimeout(() => beep(411, 0.23, 0.074, 262, "sawtooth"), 162);
+}
 function paint(t, dt) {
   const me = mine(),
     alive = round.players.filter((p) => p.hp),
@@ -584,12 +1077,21 @@ function paint(t, dt) {
   followId = target.id;
   const a = me.hp ? yaw : target.a;
   const blend = hosting ? 1 : 1 - Math.exp(-dt * 27);
-  arena.update(round, t);
+  const correction = sync?.correction(dt);
+  arena.update(round, t, camera);
+  dashboard(t, me, alive);
   round.players.forEach((p, i) => {
     const m = units[i];
-    m.root.visible = !!p.hp;
-    m.root.position.x += (p.x - m.root.position.x) * blend;
-    m.root.position.z += (p.z - m.root.position.z) * blend;
+    m.root.visible = !!(p.hp || p.fallen) && p.air !== 2 && !p.left;
+    if (p.ride >= 0 && round.vehicles[p.ride].type === "Car")
+      m.root.visible = false;
+    const factor = p === me ? 1 : blend;
+    m.root.position.x += (p.x - m.root.position.x) * factor;
+    m.root.position.z += (p.z - m.root.position.z) * factor;
+    if (p === me && correction) {
+      m.root.position.x += correction.x;
+      m.root.position.z += correction.z;
+    }
     m.root.rotation.y = p === me ? yaw : p.a;
     m.equip(p.gun);
     m.animate(
@@ -600,17 +1102,29 @@ function paint(t, dt) {
       p.hit > 0,
       p === me ? pitch : p.pitch,
       p === me ? zoom : p.zoom,
-      distance(target, p) > (zoom ? 54 : 32),
+      distance(target, p) >
+        (zoom ? 54 : $("quality").selectedIndex === 0 ? 15 : 30),
     );
+    m.pose(p, t, false);
   });
   const focus = units[round.players.indexOf(target)].root.position;
   const cam = sight(
-    { ...target, x: focus.x, z: focus.z },
+    { ...target, first: me.hp ? first : target.first, x: focus.x, z: focus.z },
     alive,
     a,
     me.hp ? pitch : target.pitch,
     me.hp ? zoom : target.zoom,
   );
+  if (target.air === 2 || target.ride >= 0 || target.air === 1) {
+    const back = target.air === 2 ? 15 : target.air ? 10 : 7.6;
+    const v = cam.dir;
+    cam.origin = {
+      x: target.x - v.x * back,
+      y: Math.max(1.2, target.y + (target.air === 2 ? 1 : 2.2) - v.y * back),
+      z: target.z - v.z * back,
+    };
+    cam.hide = false;
+  }
   if (cam.hide) units[round.players.indexOf(target)].root.visible = false;
   const fov = (me.hp ? zoom : target.zoom) ? 36 : 65;
   camera.fov += (fov - camera.fov) * (1 - Math.exp(-23 * dt));
@@ -645,36 +1159,44 @@ function paint(t, dt) {
     if (e.i <= lastEvent) continue;
     lastEvent = e.i;
     const near = distance(e, target) < 17;
+    const predicted = !hosting && e.source === myId;
     if (e.type === "fire") {
-      if (near) beep([615, 990, 271][e.text], 0.105, 0.042, 110, "triangle");
+      if (near && !predicted)
+        beep([615, 990, 271][e.text], 0.105, 0.042, 110, "triangle");
       continue;
     }
     if (e.type === "poof") {
-      feed = e.text;
-      feedEnd = t + 2.9;
+      news.push({ text: e.text, until: t + 5 });
+      if (near) {
+        beep(800, 0.34, 0.08, 91, "triangle");
+        setTimeout(() => beep(122, 0.19, 0.1, 455), 130);
+      }
+
       if (near) beep(455, 0.31, 0.065, 79, "triangle");
       for (let j = 0; j < 24; j++)
         particles.push({
           ...e,
-          y: 1.2,
+          y: e.y + 1.2,
           dx: Math.random() * 6 - 3,
           dz: Math.random() * 6 - 3,
           dy: Math.random() * 5 + 2,
           age: 0,
         });
     } else {
-      if (e.type === "hit" && near) beep(147, 0.1, 0.04, 65, "square");
-      if (e.type === "quack" && near) {
-        beep(345, 0.24, 0.085, 540, "sawtooth");
-        setTimeout(() => beep(411, 0.23, 0.074, 262, "sawtooth"), 162);
+      if (["break", "slip", "down", "drop"].includes(e.type)) {
+        if (near) beep(110, 0.31, 0.069, 940, "triangle");
+        if (e.type === "drop" || e.type === "down")
+          news.push({ text: e.text, until: t + 5 });
       }
+      if (e.type === "hit" && near) beep(147, 0.1, 0.04, 65, "square");
+      if (e.type === "quack" && near && !predicted) honkSound();
       if (e.type === "pickup" && near) beep(540, 0.24, 0.061, 1030);
       particles.push({ ...e, y: e.y + 2.5, age: 0 });
     }
   }
   const w = innerWidth,
     h = innerHeight,
-    u = Math.min(w / 1100, h / 640, 1.55);
+    u = Math.min(w / ($("mobile").checked ? 830 : 1100), h / 640, 1.55);
   ctx.clearRect(0, 0, w, h);
   function panel(x, y, width, height, color = "#102342dc", r = 15 * u) {
     ctx.fillStyle = color;
@@ -695,15 +1217,22 @@ function paint(t, dt) {
   const aimed = cam.aimed;
   for (const p of alive) {
     if (
+      p.air === 2 ||
       p === target ||
       distance(p, target) > 38 ||
       !clearLine(o, { x: p.x, z: p.z, y: p.y + 1.8 })
     )
       continue;
-    const proj = project(p.x, p.y + 2.78, p.z);
+    const proj = project(p.x, p.y + (p.giant ? 3.23 : 2.78) * p.scale, p.z);
     if (!proj) continue;
     const [x, y] = proj;
-    label(p.name, x, y - 9 * u, 15);
+    label(
+      (p.down ? "✚ " : "") + p.name,
+      x,
+      y - 9 * u,
+      15,
+      sameTeam(p, me) ? "#6affff" : "white",
+    );
     panel(x - 24 * u, y - 5 * u, 48 * u, 6 * u, "#0d2347");
     panel(x - 23 * u, y - 4 * u, (46 * u * p.hp) / 100, 4 * u, "#ff547c");
   }
@@ -731,7 +1260,7 @@ function paint(t, dt) {
       ctx.restore();
     } else label(f.text, x, y, 24, f.type === "hit" ? "#ffbd38" : "#fcfa75");
   }
-  if (me.hp) {
+  if (me.hp && !me.air && me.ride < 0 && !me.down) {
     ctx.save();
     ctx.translate(w / 2, h / 2);
     if (zoom) {
@@ -743,9 +1272,16 @@ function paint(t, dt) {
     }
     ctx.shadowColor = "#102342";
     ctx.shadowBlur = 5;
+    const kick = Math.max(0, 1 - (gear[me.gun].delay - me.cd) / 0.09) * 5;
     for (let i = 0; i < 4; i++) {
       ctx.rotate(Math.PI / 2);
-      panel(-1.8 * u, 6 * u, 3.6 * u, 9 * u, aimed ? "#ff305c" : "#fff");
+      panel(
+        -1.8 * u,
+        (6 + kick) * u,
+        3.6 * u,
+        9 * u,
+        aimed ? "#ff305c" : "#fff",
+      );
     }
     panel(-1.8 * u, -1.8 * u, 3.6 * u, 3.6 * u, "#fff");
     ctx.restore();
@@ -791,7 +1327,15 @@ function paint(t, dt) {
       g.d * scale,
     );
   }
-  for (const p of alive) if (p !== target) radar(p.x, p.z, 3.55, "#ff5252");
+  for (const z of [-58, 58]) {
+    ctx.fillStyle = "#61ddff";
+    ctx.fillRect(38, 87 + z * scale, 102, 4);
+  }
+  for (const c of round.crates) if (!c.looted) radar(c.x, c.z, 4, "#ffbe1c");
+  for (const v of round.vehicles) radar(v.x, v.z, 1.95, "#fff");
+  for (const p of alive)
+    if (p !== target)
+      radar(p.x, p.z, 3.55, sameTeam(p, me) ? "#43eeff" : "#ff5252");
   ctx.translate(89 + target.x * scale, 89 + target.z * scale);
   ctx.rotate(-a);
   ctx.beginPath();
@@ -846,7 +1390,7 @@ function paint(t, dt) {
     "#fff",
     "left",
   );
-  if (t < feedEnd) label(feed, w / 2, 96 * u, 18, "#fff4b2");
+
   $("stats").textContent =
     alive.length +
     " Alive    •    " +
@@ -855,16 +1399,35 @@ function paint(t, dt) {
     (round.t < 18
       ? "Ring in " + Math.ceil(18 - Math.max(0, round.t)) + "s"
       : "Ring closing");
+  if (round.rules.teams) {
+    const label = teams[me.team] + " • " + me.kills + " KO";
+    $("stats").textContent = round.rules.tdm
+      ? label +
+        "  |  " +
+        round.score.join(" – ") +
+        "  |  " +
+        Math.ceil(180 - round.t) +
+        "s"
+      : label + "  |  " + alive.length + " alive";
+  }
   $("notice").textContent =
     round.t < 0
       ? "Get ready… " + Math.ceil(-round.t)
       : !me.hp
-        ? "Spectating " + target.name
-        : outside
-          ? "Get inside the ring!"
-          : !document.pointerLockElement && !firing && !zoom
-            ? "Click to aim"
-            : round.t < 1
-              ? "Go!"
-              : "";
+        ? round.rules.tdm
+          ? "Respawn in " + Math.ceil(me.respawn) + "s"
+          : "Spectating " + target.name + "  [ / ]"
+        : me.down
+          ? "Downed · " + Math.ceil(me.down) + "s"
+          : outside
+            ? "Get inside the ring!"
+            : !$("mobile").checked &&
+                $("pack").hidden &&
+                !document.pointerLockElement &&
+                !firing &&
+                !zoom
+              ? "Click to aim"
+              : round.t < 1
+                ? "Go!"
+                : "";
 }

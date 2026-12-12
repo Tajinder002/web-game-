@@ -1,8 +1,18 @@
 # Cluck Royale
 
-A 3D cartoon battle royale for desktop Chrome. Choose Captain Rio, Nova Pop, Ace Dash or Mochi. Explore two main streets and 20 colorful buildings on a tropical island. Each building has two entrances, open windows and a pickup on the ground floor. Upper floors are decorative. Supports 2–8 friends, optional bots and offline solo practice.
+A cartoon multiplayer game for Chrome. Play offline against bots or create a private room for up to eight players. Pick Captain Rio, Nova Pop, Ace Dash or Mochi, then choose a crown, bunny ears or sunglasses in **Settings**.
 
-![Captain Rio on the main street in Cluck Royale](docs/town.jpg)
+![Flying over the island before a parachute drop](docs/flight.jpg)
+
+## Choose a match
+
+Open **Match Setup** on the home screen or in the host's lobby. Choose Easy, Normal or Hard bots, try giant heads, and set the weather to sunny, rain, night or a day/night cycle.
+
+- **Battle Royale** has a shrinking ring and one winner. The ring starts closing after 18 seconds.
+- **1v1, 2v2 and 4v4** split the room into Sun and Wave in alternating join order. The last team standing wins. Fill missing places with bots or bring a full group.
+- **Team Deathmatch** gives you four-second respawns. Race to 5, 10 or 15 KOs, or lead at the three-minute mark.
+
+Outside Team Deathmatch, the host can enable a parachute start. Jump from the plane, steer toward the airport, school, hospital or mall, then explore 20 buildings. Use stairs and gold ladders to reach rooftops. Doors and glass panels can break. Cross the shallow rivers on foot or use the bridges to drive between the forests. The mountains around the island are scenery.
 
 ## Play in Chrome
 
@@ -12,6 +22,10 @@ A 3D cartoon battle royale for desktop Chrome. Choose Captain Rio, Nova Pop, Ace
 4. Click the arena to capture the mouse. Keep the host tab open and in the foreground. The host runs the match. After a round, the host can choose **Back to Room** to play again.
 
 Direct online rooms use PeerJS Cloud to introduce browsers, then exchange match data over WebRTC. Share codes only with friends you trust. A peer connection can reveal network addresses to the other players. Connections depend on public signaling availability and the networks on both ends. If creating or joining a room fails, use the server below.
+
+## Share through Render
+
+The root `render.yaml` on the `cluck-royale` branch defines a single Node web service. Select that branch for the Blueprint and keep the path as `render.yaml`. Once the service is live, send friends its HTTPS address. Everyone should refresh the same address after an update and use a **new** room code. A downloaded file and a hosted page use different room networks.
 
 ## Play on the same Wi-Fi
 
@@ -30,17 +44,32 @@ The included Node server serves the game and forwards WebSocket messages. It can
 
 | Action | Keyboard or mouse |
 | --- | --- |
-| Move | W A S D |
-| Look and aim in any direction | Mouse or arrow keys |
-| Zoom over your shoulder | Hold right mouse button |
+| Move or drive | W A S D |
+| Look and aim | Mouse or arrow keys |
+| First-person or third-person view | V |
+| Zoom | Hold right mouse button |
 | Fire | Hold left click or F |
-| Sprint and jump | Shift and Space |
-| Egg Blaster, Pea Popper, Corn Cannon | 1, 2, 3 |
+| Sprint or descend faster | Shift |
+| Jump, deploy parachute or climb a ladder | Space |
+| Crouch, crawl or slide while running | C, Z or Shift + C |
+| Open door, enter or leave vehicle, climb | E |
+| Revive a nearby teammate | Hold E |
+| Egg Blaster, Pea Popper or Corn Cannon | 1, 2 or 3 |
 | Reload | R |
+| Backpack | I |
+| Medkit, armor, banana peel or chicken dash | 4, 5, 6 or 7 |
 | Honk and dance | Q |
-| Release mouse / match menu | Esc |
+| Live leaderboard | Hold Tab |
+| Switch spectator target | [ or ] |
+| Release mouse or open match menu | Esc |
 
-The reticle turns pink when an opponent is in your line of fire. Release right click for a wider view. Jump over incoming shots. Red boxes restore health, blue boxes add shields. The ring starts closing after 18 seconds. Stay inside it to survive. The last player wins.
+Gold supply drops double backpack space from six to twelve slots. Drop a banana peel for a slippery surprise, or turn into a fast chicken for nine seconds. On a touchscreen, use the left stick to move, swipe the right side to look around and tap **Bag** to use items.
+
+## Multiplayer performance
+
+Guests simulate their own movement immediately, then reconcile it with the host's confirmed position. The host decides hits, revives, pickups and results. A hosted room sends one compact update to the relay for all eligible guests. Slower connections can skip old updates without missing permanent changes.
+
+Turn on **FPS & ping** in **Settings** to check frame rate and round-trip delay. The host sees the first guest’s ping. Keep the host tab in the foreground. Try Low graphics on slower devices. A slow connection can still delay other players' positions and hit confirmation.
 
 ## Development
 

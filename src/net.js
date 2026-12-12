@@ -23,10 +23,25 @@ export function network(code, host, hooks) {
     peer?.destroy();
   };
   const send = (id, data) => {
-    if (stopped) return;
-    if (ws?.readyState === 1) ws.send(JSON.stringify([id, data]));
-    const c = cons.get(id);
-    if (c?.open && c.dataChannel.bufferedAmount < 180000) c.send(data);
+    if (stopped) return false;
+    const realtime =
+      data?.kind === "move" || (data?.kind === "state" && !data.final);
+    const limit = host ? 12288 : 2048;
+    if (ws?.readyState === 1) {
+      if (realtime && ws.bufferedAmount > limit) return false;
+      // One upload per host tick, regardless of how many friends are playing.
+      ws.send(JSON.stringify([id, data]));
+      return true;
+    }
+    let sent = false;
+    for (const key of Array.isArray(id) ? id : [id]) {
+      const c = cons.get(key);
+      if (c?.open && (!realtime || c.dataChannel.bufferedAmount <= limit)) {
+        c.send(data);
+        sent = true;
+      }
+    }
+    return sent;
   };
   function attach(c) {
     const id = host ? c.connectionId : "host";
@@ -61,7 +76,7 @@ export function network(code, host, hooks) {
     };
     ws.onclose = (e) => fail(e.reason || "Disconnected from room server.");
   } else {
-    const room = "cluck-royale-v1-" + code;
+    const room = "cluck-royale-v2-" + code;
     peer = new Peer(
       host
         ? room

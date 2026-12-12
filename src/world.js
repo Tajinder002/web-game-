@@ -1,3 +1,4 @@
+import { landscape, stairs, extras } from "./expansion.js";
 import * as T from "three";
 import {
   group,
@@ -18,12 +19,18 @@ export function scenery(scene) {
     new T.SphereGeometry(185, 32, 16),
     new T.ShaderMaterial({
       side: T.BackSide,
+      uniforms: { night: { value: 0 }, rainy: { value: 0 } },
       depthWrite: false,
       vertexShader:
         "varying vec3 dir; void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
-      fragmentShader: `varying vec3 dir;
+      fragmentShader: `uniform float night;uniform float rainy;varying vec3 dir;
   void main(){float t=clamp(normalize(dir).y*2.45,0.,1.);
-  gl_FragColor=vec4(mix(vec3(.62,.948,1.),mix(vec3(.18,.815,1.),vec3(.04,.53,.96),t),sqrt(t)),1.);}`,
+  gl_FragColor=vec4(mix(vec3(.62,.948,1.),mix(vec3(.18,.815,1.),vec3(.04,.53,.96),t),sqrt(t)),1.);
+ vec2 tile=floor(normalize(dir).xy*320.);
+ float spark=step(.998,fract(sin(dot(tile,vec2(32.7,62.53)))*12345.))*smoothstep(.1,.5,t);
+ gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.059,.082,.239)+vec3(.16,.12,.24)*(1.-t)+spark,night);
+ gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.34,.51,.68),rainy*.8);
+ }`,
     }),
     0,
     0,
@@ -90,7 +97,9 @@ export function scenery(scene) {
     }
   }
   bake(distant);
-  return (t, camera, playing) => {
+  return (t, camera, playing, night = 0, rainy = false) => {
+    sky.material.uniforms.night.value = night;
+    sky.material.uniforms.rainy.value = Number(rainy);
     distant.scale.set(
       playing ? 1.72 : 1,
       playing ? 1.22 : 1,
@@ -220,7 +229,8 @@ function building(root, g) {
   }
   const walls = group(block);
   walls.rotation.y = g.turn ? Math.PI / 2 : 0;
-  const tall = g.style === 1 || g.style === 4;
+  const tall = g.high;
+  stairs(root, walls, g);
   box(walls, 0xb58564, 0, 0.018, 0, 12, 0.053, 10);
   box(walls, 0xe8ba87, 0, 0.05, 0, 11.6, 0.019, 9.6);
   for (let j = -4; j <= 4; j++)
@@ -307,7 +317,7 @@ function building(root, g) {
       }
     }
     if (tall)
-      for (const x of [-3.25, 0, 3.25]) {
+      for (const x of front ? [-3.25, 3.25] : [-3.25, 0, 3.25]) {
         box(face, edge, x, 6.39, d - 0.07, 1.85, 1.93, 0.17);
         box(face, 0x4c93bb, x, 6.39, d + 0.04, 1.58, 1.65, 0.09);
         box(face, ivory, x, 6.39, d + 0.108, 0.098, 1.66, 0.043);
@@ -316,13 +326,13 @@ function building(root, g) {
     const top = tall ? 8.45 : 4.98;
     box(face, ivory, 0, top - 0.042, d + 0.37, w + 0.88, 0.092, 0.27);
   }
-  if (g.style === 2 || g.style === 4) {
+  if (g.style === 2) {
     const top = tall ? 8.45 : 4.98;
     for (let j = 0; j < 4; j++)
       cylinder(
         walls,
         j % 2 ? ivory : cloth,
-        -2.7,
+        -3.85,
         top + 0.33 + j * 0.64,
         1,
         1.09,
@@ -330,7 +340,7 @@ function building(root, g) {
         0.645,
         12,
       );
-    cylinder(walls, edge, -2.7, top + 2.74, 1, 0.36, 1.26, 0.43, 12);
+    cylinder(walls, edge, -3.85, top + 2.74, 1, 0.36, 1.26, 0.43, 12);
   }
   bake(block);
 }
@@ -363,8 +373,9 @@ export function island(scene) {
   const root = group(scene),
     decor = group(root);
   sand(decor, radius + 0.35);
-  cylinder(decor, 0x93d764, 0, -0.095, 0, 69, 69, 0.2, 96);
+  cylinder(decor, 0x93d764, 0, -0.095, 0, 85, 85, 0.2, 96);
   boulevards(decor);
+  landscape(root);
   for (let i = 0; i < 670; i++) {
     const a = i * 2.4,
       r = Math.sqrt(i / 670) * 68,
@@ -444,7 +455,9 @@ export function island(scene) {
     const g = group(root);
     box(
       g,
-      kind === "heal" ? 0xff425d : 0x208cff,
+      { heal: 0xff425d, shield: 0x208cff, peel: 0xffc216, chick: 0x8e4bdd }[
+        kind
+      ],
       0,
       0,
       0,
@@ -465,9 +478,17 @@ export function island(scene) {
     }
     return bake(g);
   });
+  const dynamics = extras(root);
+  root.traverse((m) => {
+    if (m.isMesh && !m.material.transparent) {
+      m.receiveShadow = true;
+      m.castShadow = true;
+    }
+  });
   return {
     root,
-    update(s, t) {
+    update(s, t, cam) {
+      dynamics(s, t, cam);
       ring.scale.set(s.radius, 1, s.radius);
       edge.scale.copy(ring.scale);
       s.drops.forEach((d, i) => {
