@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: cluck-royale
+    runtime: node
+    branch: cluck-royale
+    region: singapore
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
