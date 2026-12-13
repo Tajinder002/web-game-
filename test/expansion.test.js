@@ -176,26 +176,27 @@ test("first person, slides, crouching and crawling synchronize", () => {
   assert.equal(p.stance, "duck");
 });
 test("cartoon eggs break windows and doors and stop on impact", () => {
-  for (const i of [0, 1]) {
-    const s = round(),
-      b = panels[i];
-    const vx = b.w < b.d ? -40 : 0,
-      vz = vx ? 0 : -40;
-    s.shots.push({
-      x: b.x - vx / 30,
-      z: b.z - vz / 30,
-      y: 1.61,
-      owner: "0",
-      gun: 0,
-      ttl: 1,
-      vx,
-      vy: 0,
-      vz,
-    });
-    play(s, 4);
-    assert(s.broken[i]);
-    assert.equal(s.shots.length, 0);
-  }
+  for (const speed of [40, 232])
+    for (const i of [0, 1]) {
+      const s = round(),
+        b = panels[i];
+      const vx = b.w < b.d ? -speed : 0,
+        vz = vx ? 0 : -speed;
+      s.shots.push({
+        x: b.x - vx * (speed === 232 ? 0.015 : 1 / 30),
+        z: b.z - vz * (speed === 232 ? 0.015 : 1 / 30),
+        y: 1.61,
+        owner: "0",
+        gun: 0,
+        ttl: 1,
+        vx,
+        vy: 0,
+        vz,
+      });
+      play(s, 4);
+      assert(s.broken[i]);
+      assert.equal(s.shots.length, 0);
+    }
 });
 test("snapshots for all modes remain within relay size", () => {
   for (const mode of ["tdm", "royale", "pairs", "squads", "duel"]) {

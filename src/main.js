@@ -1,3 +1,4 @@
+import { soundscape } from "./audio.js";
 import {
   snapshot,
   guestSync,
@@ -194,7 +195,16 @@ let yaw = 0,
   elapsed = 0,
   packet = 0;
 let sound = true,
-  audio;
+  audio,
+  master,
+  fx;
+let flareTime = -Infinity,
+  flareGun = 0;
+function fireFeedback(index) {
+  flareTime = performance.now();
+  flareGun = Number(index);
+  if (sound && !pause) fx?.pop(index);
+}
 function beep(f, d = 0.08, v = 0.045, to = f, type = "sine") {
   if (!sound || !audio) return;
   const o = audio.createOscillator(),
@@ -205,17 +215,35 @@ function beep(f, d = 0.08, v = 0.045, to = f, type = "sine") {
   o.frequency.exponentialRampToValueAtTime(to, ts + d);
   g.gain.setValueAtTime(v, ts);
   g.gain.exponentialRampToValueAtTime(0.0001, ts + d);
-  o.connect(g).connect(audio.destination);
+  o.connect(g).connect(master);
   o.start();
   o.stop(ts + d);
 }
+function enableAudio() {
+  if (!window.AudioContext) return;
+  if (!audio) {
+    audio = new AudioContext({ latencyHint: "interactive" });
+    master = audio.createGain();
+    const limiter = audio.createDynamicsCompressor();
+    limiter.threshold.value = -10;
+    limiter.ratio.value = 6;
+    limiter.knee.value = 6;
+    master.connect(limiter).connect(audio.destination);
+    fx = soundscape(audio, master);
+  }
+  if (audio.state === "suspended") audio.resume().catch(() => {});
+}
+addEventListener("keydown", enableAudio);
 addEventListener("pointerdown", (e) => {
-  if (!audio) audio = new AudioContext();
-  if (audio.state === "suspended") audio.resume();
-  if (e.target.closest("button")) beep(480, 0.09, 0.055, 830);
+  enableAudio();
+  if (e.target.closest("button") && !e.target.closest("#touch,#audio"))
+    beep(480, 0.09, 0.045, 830);
 });
 $("audio").onclick = () => {
   sound = !sound;
+  if (!sound) fx?.stop();
+  if (master)
+    master.gain.setTargetAtTime(sound ? 1 : 0, audio.currentTime, 0.012);
   icon($("audio"), sound ? "sound" : "mute");
 };
 function page(id) {
@@ -260,6 +288,7 @@ function row(parent, left, right) {
   parent.append(r);
 }
 function home() {
+  fx?.stop();
   playing = false;
   ending = false;
   $("shade").classList.remove("celebrate");
@@ -498,8 +527,10 @@ $("again").onclick = () => {
 };
 const mine = () => round.players.find((p) => p.id === myId);
 function begin(state) {
+  fx?.stop();
   if (!arena) arena = island(scene);
   round = state;
+  flareTime = -Infinity;
   if (hosting && !(relay && net)) {
     matchId = randomCode();
     updateNo = 0;
@@ -507,8 +538,7 @@ function begin(state) {
     sync = null;
   } else
     sync = guestSync(round, myId, (type, text) => {
-      if (type === "fire")
-        beep([615, 990, 271][text], 0.105, 0.042, 110, "triangle");
+      if (type === "fire") fireFeedback(text);
       if (type === "quack") honkSound();
     });
   $("shade").classList.remove("celebrate");
@@ -546,6 +576,7 @@ function begin(state) {
   if (hosting) lock();
 }
 function finish() {
+  fx?.stop();
   ending = true;
   pause = false;
   document.exitPointerLock?.();
@@ -608,6 +639,7 @@ document.addEventListener("pointerlockerror", () => {
   locking = false;
 });
 function openPause() {
+  fx?.stop();
   if (!playing || ending || pause) return;
   pause = true;
   $("pack").hidden = $("board").hidden = true;
@@ -1109,6 +1141,7 @@ function paint(t, dt, round) {
   const correction = sync?.correction(dt);
   arena.update(round, t, camera);
   dashboard(t, me, alive);
+  if (sound && !pause) fx?.update(round, target, a);
   round.players.forEach((p, i) => {
     const m = units[i];
     m.root.visible = !!(p.hp || p.fallen) && p.air !== 2 && !p.left;
@@ -1168,9 +1201,9 @@ function paint(t, dt, round) {
       0,
       0,
       0,
-      0.147,
-      0.147,
-      0.31,
+      0.105,
+      0.105,
+      0.93,
     );
     bullets.push(b);
   }
@@ -1188,19 +1221,15 @@ function paint(t, dt, round) {
     lastEvent = e.i;
     const near = distance(e, target) < 17;
     const predicted = sync && e.source === myId;
-    if (e.type === "fire") {
-      if (near && !predicted)
-        beep([615, 990, 271][e.text], 0.105, 0.042, 110, "triangle");
+    if (e.type === "fire" && e.source === myId) {
+      if (!predicted) fireFeedback(e.text);
       continue;
     }
+    if (sound && !pause) fx?.effect(e, target, a);
+    if (e.type === "fire") continue;
     if (e.type === "poof") {
       news.push({ text: e.text, until: t + 5 });
-      if (near) {
-        beep(800, 0.34, 0.08, 91, "triangle");
-        setTimeout(() => beep(122, 0.19, 0.1, 455), 130);
-      }
 
-      if (near) beep(455, 0.31, 0.065, 79, "triangle");
       for (let j = 0; j < 24; j++)
         particles.push({
           ...e,
@@ -1212,11 +1241,11 @@ function paint(t, dt, round) {
         });
     } else {
       if (["break", "slip", "down", "drop"].includes(e.type)) {
-        if (near) beep(110, 0.31, 0.069, 940, "triangle");
+        if (near && e.type === "drop") beep(110, 0.31, 0.069, 940, "triangle");
         if (e.type === "drop" || e.type === "down")
           news.push({ text: e.text, until: t + 5 });
       }
-      if (e.type === "hit" && near) beep(147, 0.1, 0.04, 65, "square");
+
       if (e.type === "quack" && near && !predicted) honkSound();
       if (e.type === "pickup" && near) beep(540, 0.24, 0.061, 1030);
       particles.push({ ...e, y: e.y + 2.5, age: 0 });
@@ -1300,7 +1329,19 @@ function paint(t, dt, round) {
     }
     ctx.shadowColor = "#102342";
     ctx.shadowBlur = 5;
-    const kick = Math.max(0, 1 - (gear[me.gun].delay - me.cd) / 0.09) * 5;
+    const flash = Math.max(0, 1 - (performance.now() - flareTime) / 90);
+    const kick = flash * 5;
+    if (flash > 0) {
+      ctx.save();
+      ctx.globalAlpha = flash * 0.93;
+      ctx.strokeStyle =
+        "#" + gear[flareGun].color.toString(16).padStart(6, "0");
+      ctx.lineWidth = 2.3 * u;
+      ctx.beginPath();
+      ctx.arc(0, 0, (10 + 12 * (1 - flash)) * u, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
     for (let i = 0; i < 4; i++) {
       ctx.rotate(Math.PI / 2);
       panel(

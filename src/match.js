@@ -30,7 +30,8 @@ export const gear = [
     delay: 0.19,
     power: 16,
     capacity: 16,
-    speed: 58,
+    speed: 232,
+    range: 87,
     spread: 0,
   },
   {
@@ -39,7 +40,8 @@ export const gear = [
     delay: 0.092,
     power: 8,
     capacity: 32,
-    speed: 49,
+    speed: 196,
+    range: 73.5,
     spread: 0.052,
   },
   {
@@ -48,7 +50,8 @@ export const gear = [
     delay: 0.77,
     power: 11,
     capacity: 5,
-    speed: 37,
+    speed: 148,
+    range: 24.05,
     spread: 0.105,
   },
 ];
@@ -206,17 +209,26 @@ export function tick(s, commands, dt) {
     p.help = false;
   }
   s.shots = s.shots.filter((b) => {
-    b.ttl -= dt;
-    if (b.ttl < 0) return false;
-    const delta = { x: b.vx * dt, y: b.vy * dt, z: b.vz * dt };
+    // Trace the entire step including the last fraction before expiry.
+    const travel = Math.min(dt, b.ttl);
+    b.ttl -= travel;
+    const delta = { x: b.vx * travel, y: b.vy * travel, z: b.vz * travel };
+    const endX = b.x + delta.x,
+      endZ = b.z + delta.z;
+    const x0 = Math.min(b.x, endX) - 0.05,
+      x1 = Math.max(b.x, endX) + 0.05;
+    const z0 = Math.min(b.z, endZ) - 0.05,
+      z1 = Math.max(b.z, endZ) + 0.05;
     let wall = trace(b, delta, 1, 0.05),
       index = -1;
     for (let i = 0; i < panels.length; i++) {
       const pane = panels[i];
       if (
         s.broken[i] ||
-        Math.abs(pane.x - b.x) > 3 ||
-        Math.abs(pane.z - b.z) > 3
+        pane.left > x1 ||
+        pane.right < x0 ||
+        pane.back > z1 ||
+        pane.front < z0
       )
         continue;
       const d = trace(b, delta, wall, 0.05, false, [pane]);
@@ -228,14 +240,23 @@ export function tick(s, commands, dt) {
     const { player: victim } = firstPlayer(b, delta, wall, s.players, b.owner);
     if (!victim && index >= 0) {
       s.broken[index] = true;
-      event(s, "break", b, panels[index].door ? "CRACK!" : "TINK!");
+      event(
+        s,
+        "break",
+        {
+          x: b.x + delta.x * wall,
+          y: b.y + delta.y * wall,
+          z: b.z + delta.z * wall,
+        },
+        panels[index].door ? "CRACK!" : "TINK!",
+      );
       return false;
     }
     if (!victim) {
       b.x += delta.x;
       b.y += delta.y;
       b.z += delta.z;
-      return wall === 1 && b.y > 0.04;
+      return b.ttl > 0 && wall === 1 && b.y > 0.04;
     }
     const owner = s.players.find((p) => p.id === b.owner);
     hurt(
@@ -317,7 +338,7 @@ export function stepPlayer(s, p, c, dt, predict = false) {
         vx: dir.x * g.speed,
         vy: dir.y * g.speed,
         vz: dir.z * g.speed,
-        ttl: p.gun === 2 ? 0.65 : 1.5,
+        ttl: g.range / g.speed,
       });
     }
   }

@@ -155,3 +155,31 @@ test("bots navigate around buildings instead of walking into the wall", () => {
   }
   assert(Math.hypot(p.x - goal.x, p.z - goal.z) < 0.5);
 });
+
+test("all three cartoon projectiles travel four times faster at their original range", () => {
+  for (const [gun, oldSpeed] of [58, 49, 37].entries()) {
+    const s = newRound(players, false);
+    s.t = 1;
+    Object.assign(s.players[0], { x: 0, z: 0, a: 0 });
+    tick(s, { 0: { first: true, a: 0, pitch: 0, fire: true, gun } }, 1 / 60);
+    const b = s.shots[0];
+    const speed = Math.hypot(b.vx, b.vy, b.vz);
+    assert(Math.abs(speed - 4 * oldSpeed) < 1e-6);
+    assert(
+      Math.abs(speed * (b.ttl + 1 / 60) - oldSpeed * (gun === 2 ? 0.65 : 1.5)) <
+        1e-6,
+    );
+    assert.equal(s.players[0].cd, gear[gun].delay);
+  }
+});
+test("a fast egg crosses a player between frames and registers exactly once", () => {
+  const s = newRound(players, false);
+  s.t = 1;
+  Object.assign(s.players[0], { x: 0, z: 0, a: 0 });
+  Object.assign(s.players[1], { x: 0, z: 2 });
+  tick(s, { 0: { first: true, a: 0, fire: true } }, 1 / 60);
+  assert.equal(s.players[1].hp, 84);
+  assert.equal(s.shots.length, 0);
+  run(s, 0.1);
+  assert.equal(s.players[1].hp, 84);
+});
