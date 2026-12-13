@@ -20,7 +20,16 @@ import * as T from "three";
 import { avatar, ball, hands } from "./art.js";
 import { scenery, beach, island } from "./world.js";
 import { names, gear, newRound, tick, distance } from "./match.js";
-import { props, houses, radius, clearLine } from "./map.js";
+import {
+  props,
+  houses,
+  radius,
+  clearLine,
+  loopRadius,
+  roadLength,
+  riverHalfWidth,
+  bridges,
+} from "./map.js";
 import { sight, pitchLimit } from "./aim.js";
 const $ = (id) => document.getElementById(id);
 const icons = {
@@ -94,6 +103,7 @@ function choose(i) {
 choose(0);
 $("prev").onclick = () => choose(skin - 1);
 $("next").onclick = () => choose(skin + 1);
+let safeBottom = 14;
 function resize() {
   const w = innerWidth,
     h = innerHeight,
@@ -108,6 +118,10 @@ function resize() {
   renderer.setSize(w, h, false);
   $("hud").width = w;
   $("hud").height = h;
+  safeBottom = Math.max(
+    14,
+    parseFloat(getComputedStyle($("touch")).paddingBottom) || 0,
+  );
   camera.clearViewOffset();
   camera.aspect = w / h;
   camera.fov = playing ? 62 : 36;
@@ -377,6 +391,7 @@ $("code").onkeydown = (e) => {
   if (e.key === "Enter") $("connect").click();
 };
 $("connect").onclick = () => {
+  $("code").blur();
   const code = $("code").value.toUpperCase().trim();
   if (!/^[A-Z0-9]{6}$/.test(code))
     return toast("Enter the six-character room code.");
@@ -544,6 +559,7 @@ function begin(state) {
   $("shade").classList.remove("celebrate");
   $("pack").hidden = $("board").hidden = true;
   jumpPending = false;
+  press = hop = lastLife = 0;
   first = false;
   seq = 0;
   action = "";
@@ -568,6 +584,7 @@ function begin(state) {
   $("game").hidden = false;
   $("toast").hidden = true;
   $("notice").textContent = "";
+  resetTouch();
   menuScene.root.visible = false;
   arena.root.visible = true;
   prepare();
@@ -641,6 +658,7 @@ document.addEventListener("pointerlockerror", () => {
 function openPause() {
   fx?.stop();
   if (!playing || ending || pause) return;
+  resetTouch();
   pause = true;
   $("pack").hidden = $("board").hidden = true;
   stickX = stickY = 0;
@@ -692,21 +710,41 @@ addEventListener("blur", () => {
   if (!net) openPause();
 });
 $("world").oncontextmenu = (e) => e.preventDefault();
-$("world").onpointerdown = (e) => {
-  if (!playing || pause || ending) return;
-  if (e.pointerType === "touch") {
-    touchLook = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    $("world").setPointerCapture(e.pointerId);
+// Pointer events only announce the first pressed and last released mouse
+// button. Mouse events also announce left-click while right-click stays held.
+$("world").onmousedown = (e) => {
+  if (
+    !playing ||
+    pause ||
+    ending ||
+    !$("pack").hidden ||
+    e.sourceCapabilities?.firesTouchEvents
+  )
     return;
-  }
   if (e.button === 0 || e.button === 2) lock();
-  if (e.button === 0) firing = true;
+  if (e.button === 0) {
+    firing = true;
+    keyAction("KeyF");
+  }
   if (e.button === 2) zoom = true;
 };
-addEventListener("pointerup", (e) => {
+addEventListener("mouseup", (e) => {
+  if (e.sourceCapabilities?.firesTouchEvents) return;
   if (e.button === 0) firing = false;
   if (e.button === 2) zoom = false;
 });
+$("world").onpointerdown = (e) => {
+  if (
+    e.pointerType === "mouse" ||
+    !playing ||
+    pause ||
+    ending ||
+    !$("pack").hidden
+  )
+    return;
+  e.preventDefault();
+  startLook(e);
+};
 addEventListener("mousemove", (e) => {
   if (
     playing &&
@@ -729,7 +767,10 @@ addEventListener("mousemove", (e) => {
     pitch = pitchLimit(pitch - e.movementY * scale);
   }
 });
-let jumpPending = false,
+let press = 0,
+  hop = 0,
+  lastLife = 0,
+  jumpPending = false,
   first = false,
   seq = 0,
   action = "",
@@ -857,7 +898,20 @@ modeButton("configure", rules, true);
 function keyAction(code) {
   if (!playing || ending || pause) return;
   if (code === "KeyV") first = !first;
-  if (code === "Space" && mine().air === 2) jumpPending = true;
+  const me = mine();
+  if (
+    code === "KeyF" &&
+    me.hp &&
+    !me.air &&
+    !me.down &&
+    me.ride < 0 &&
+    $("pack").hidden
+  )
+    press++;
+  if (code === "Space") {
+    if (me.air === 2) jumpPending = true;
+    else if (!me.air && me.hp) hop++;
+  }
   if (code === "KeyI") {
     $("pack").hidden = !$("pack").hidden;
     firing = zoom = false;
@@ -883,6 +937,8 @@ function keyAction(code) {
   if (/^Digit[123]$/.test(code)) gun = +code.at(-1) - 1;
   const item = {
     KeyE: "interact",
+    KeyQ: "quack",
+    KeyR: "reload",
     Digit4: "kit",
     Digit5: "armor",
     Digit6: "peel",
@@ -894,7 +950,8 @@ function keyAction(code) {
   }
 }
 const stick = $("stick");
-let stickId = null;
+let stickId = null,
+  touchStance = "";
 function steer(e) {
   if (stickId !== e.pointerId) return;
   const rect = stick.getBoundingClientRect();
@@ -907,6 +964,8 @@ function steer(e) {
     "translate(" + stickX * 66 + "%," + -stickY * 66 + "%)";
 }
 stick.onpointerdown = (e) => {
+  if (stickId !== null || !$("pack").hidden) return;
+  e.preventDefault();
   stickId = e.pointerId;
   stick.setPointerCapture(stickId);
   steer(e);
@@ -921,7 +980,9 @@ for (const b of $("touch").querySelectorAll("button")) {
   const key = b.dataset.key;
   b.onpointerdown = (e) => {
     e.preventDefault();
+    if (!$("pack").hidden) return;
     b.setPointerCapture(e.pointerId);
+    if (key === "KeyF") startLook(e);
     if (key === "Escape") {
       openPause();
       return;
@@ -930,24 +991,76 @@ for (const b of $("touch").querySelectorAll("button")) {
       zoom = !zoom;
       return;
     }
+    if (key === "KeyC" || key === "KeyZ") {
+      touchStance = touchStance === key ? "" : key;
+      return;
+    }
+    if (key === "Space") touchStance = "";
     held[key] = true;
     keyAction(key);
   };
-  b.onlostpointercapture = () => {
+  b.onlostpointercapture = (e) => {
+    stopLook(e);
     held[key] = false;
     if (key === "Tab") $("board").hidden = true;
   };
 }
-$("world").addEventListener("pointermove", (e) => {
-  if (!touchLook || e.pointerId !== touchLook.id || pause) return;
+function startLook(e) {
+  if (touchLook) return;
+  touchLook = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  e.currentTarget.setPointerCapture(e.pointerId);
+}
+function stopLook(e) {
+  if (touchLook?.id === e.pointerId) touchLook = null;
+}
+function swipe(e) {
+  if (touchLook?.id !== e.pointerId || pause || !$("pack").hidden) return;
   const k = ((zoom ? 0.0028 : 0.006) * $("sensitivity").value) / 100;
   yaw -= (e.clientX - touchLook.x) * k;
   pitch = pitchLimit(pitch - (e.clientY - touchLook.y) * k);
   touchLook.x = e.clientX;
   touchLook.y = e.clientY;
-});
-$("world").onlostpointercapture = () => (touchLook = null);
+}
+for (const node of [$("world"), $("shoot")]) {
+  node.addEventListener("pointermove", swipe);
+  node.addEventListener("lostpointercapture", stopLook);
+}
+function resetTouch() {
+  stickId = null;
+  touchLook = null;
+  stickX = stickY = 0;
+  touchStance = "";
+  $("board").hidden = true;
+  stick.firstElementChild.style.transform = "";
+  for (const node of $("touch").querySelectorAll("button"))
+    held[node.dataset.key] = false;
+}
+addEventListener("blur", resetTouch);
+addEventListener("orientationchange", resetTouch);
+const touchToggles = Object.fromEntries(
+  ["KeyC", "KeyZ", "zoom"].map((key) => [
+    key,
+    $("touch").querySelector('[data-key="' + key + '"]'),
+  ]),
+);
+function touchHud(me) {
+  const air = me.air;
+  $("touch").classList.toggle("flight", !!air);
+  for (const key of ["KeyC", "KeyZ", "zoom"]) {
+    const b = touchToggles[key];
+    const state = String(key === "zoom" ? zoom : touchStance === key);
+    if (b.getAttribute("aria-pressed") !== state)
+      b.setAttribute("aria-pressed", state);
+  }
+  const update = (id, label) => {
+    if ($(id).textContent !== label) $(id).textContent = label;
+  };
+  update("jumpTouch", air === 2 ? "Drop" : air === 1 ? "Dive" : "Jump");
+  update("swapTouch", me.hp ? "Swap" : "Next");
+  update("useTouch", me.ride >= 0 ? "Exit" : "Use");
+}
 function dashboard(t, me, alive) {
+  if ($("mobile").checked) touchHud(me);
   frameCount++;
   if (t - fpsTime >= 0.65) {
     fps = Math.round(frameCount / (t - fpsTime));
@@ -970,7 +1083,12 @@ function dashboard(t, me, alive) {
     (net
       ? (relay ? "Server " : "") + (ping == null ? "…" : ping + " ms")
       : "Offline");
-  const context = hint(round, me);
+  const context =
+    $("mobile").checked && me.air
+      ? me.air === 2
+        ? "Tap Drop to jump"
+        : "Steer with the stick · Hold Dive"
+      : hint(round, me);
 
   $("hint").textContent = !me.hp
     ? ""
@@ -983,7 +1101,7 @@ function dashboard(t, me, alive) {
               ? ""
               : me.air === 2
                 ? $("mobile").checked
-                  ? "Jump · "
+                  ? ""
                   : "Space · "
                 : $("mobile").checked
                   ? "Use · "
@@ -1031,16 +1149,23 @@ function dashboard(t, me, alive) {
 
 function controls(dt) {
   if (pause || !$("pack").hidden)
-    return { a: yaw, pitch, gun, first, seq, action };
+    return { a: yaw, pitch, gun, first, seq, action, press, hop };
   const key = (k) => Number(!!held[k]);
   yaw += (key("ArrowLeft") - key("ArrowRight")) * dt * 2.65;
   pitch = pitchLimit(
     pitch + (key("ArrowUp") - key("ArrowDown")) * dt * (zoom ? 0.62 : 1.44),
   );
+  const me = mine();
+  if (me.hp && me.deaths !== lastLife) {
+    lastLife = me.deaths;
+    yaw = Math.atan2(-me.x, -me.z);
+    pitch = -0.085;
+    zoom = firing = false;
+    held = {};
+    resetTouch();
+  }
   const f = key("KeyW") - key("KeyS") + stickY,
     r = key("KeyD") - key("KeyA") + stickX;
-  const me = mine();
-  if (me.air !== 2) jumpPending = false;
   if (me.ride >= 0) yaw = round.vehicles[me.ride].a;
   if (
     me.air === 0 &&
@@ -1055,8 +1180,8 @@ function controls(dt) {
     first,
     steer: r,
     throttle: f,
-    crouch: !!held.KeyC,
-    prone: !!held.KeyZ,
+    crouch: !!held.KeyC || touchStance === "KeyC",
+    prone: !!held.KeyZ || touchStance === "KeyZ",
     interact: !!held.KeyE,
     x: Math.sin(yaw) * f - Math.cos(yaw) * r,
     z: Math.cos(yaw) * f + Math.sin(yaw) * r,
@@ -1065,11 +1190,16 @@ function controls(dt) {
     zoom,
     fire: firing || !!held.KeyF,
     quack: !!held.KeyQ,
-    jump: !!held.Space || jumpPending,
+    press,
+    hop,
+    deploy: me.air === 2 && jumpPending,
+    jump: !!held.Space && me.air !== 1,
     run: !!(
       held.ShiftLeft ||
       held.ShiftRight ||
-      Math.hypot(stickX, stickY) > 0.9
+      (me.air === 1
+        ? held.Space && $("mobile").checked
+        : Math.hypot(stickX, stickY) > 0.9)
     ),
     reload: !!held.KeyR,
     gun,
@@ -1187,7 +1317,11 @@ function paint(t, dt, round) {
     cam.hide = false;
   }
   if (cam.hide) units[round.players.indexOf(target)].root.visible = false;
-  const fov = (me.hp ? zoom : target.zoom) ? 36 : 65;
+  // Preserve more horizontal visibility on a narrow phone in portrait.
+  const portrait = Math.max(0, 1 - camera.aspect);
+  const fov = (me.hp ? zoom : target.zoom)
+    ? 36 + 14 * portrait
+    : 65 + 30 * portrait;
   camera.fov += (fov - camera.fov) * (1 - Math.exp(-23 * dt));
   camera.updateProjectionMatrix();
   const { origin: o, dir: v } = cam;
@@ -1253,7 +1387,11 @@ function paint(t, dt, round) {
   }
   const w = innerWidth,
     h = innerHeight,
-    u = Math.min(w / ($("mobile").checked ? 830 : 1100), h / 640, 1.55);
+    u = Math.min(
+      w / ($("mobile").checked ? 560 : 1100),
+      h / ($("mobile").checked ? 600 : 640),
+      1.55,
+    );
   ctx.clearRect(0, 0, w, h);
   function panel(x, y, width, height, color = "#102342dc", r = 15 * u) {
     ctx.fillStyle = color;
@@ -1385,8 +1523,14 @@ function paint(t, dt, round) {
   radar(0, 0, round.radius * scale, "#4f9b64");
   for (const o of props) radar(o.x, o.z, o.r * scale, "#335761");
   ctx.fillStyle = "#738998";
-  ctx.fillRect(86, 36, 6, 106);
-  ctx.fillRect(36, 86, 106, 6);
+  const road = roadLength * scale;
+  ctx.fillRect(87, 89 - road / 2, 4, road);
+  ctx.fillRect(89 - road / 2, 87, road, 4);
+  ctx.strokeStyle = "#738998";
+  ctx.lineWidth = 8 * scale;
+  ctx.beginPath();
+  ctx.arc(89, 89, loopRadius * scale, 0, Math.PI * 2);
+  ctx.stroke();
   for (const g of houses) {
     ctx.fillStyle = "#ffdaa4";
     ctx.fillRect(
@@ -1398,7 +1542,15 @@ function paint(t, dt, round) {
   }
   for (const z of [-58, 58]) {
     ctx.fillStyle = "#61ddff";
-    ctx.fillRect(38, 87 + z * scale, 102, 4);
+    ctx.fillRect(
+      89 - riverHalfWidth * scale,
+      87.5 + z * scale,
+      2 * riverHalfWidth * scale,
+      3,
+    );
+    ctx.fillStyle = "#fcba65";
+    for (const x of bridges)
+      ctx.fillRect(89 + (x - 4.5) * scale, 87 + z * scale, 9 * scale, 4);
   }
   for (const c of round.crates) if (!c.looted) radar(c.x, c.z, 4, "#ffbe1c");
   for (const v of round.vehicles) radar(v.x, v.z, 1.95, "#fff");
@@ -1419,7 +1571,7 @@ function paint(t, dt, round) {
   ctx.stroke();
   ctx.fill();
   ctx.restore();
-  const bottom = h - 59 * u;
+  const bottom = h - ($("mobile").checked ? safeBottom : 59 * u);
   panel(22 * u, bottom - 61 * u, 235 * u, 61 * u);
   label(
     Math.ceil(target.hp) + " HP",
@@ -1452,7 +1604,10 @@ function paint(t, dt, round) {
   label(
     target.reload
       ? "Reloading…"
-      : target.ammo[target.gun] + " / " + g.capacity + "    [R] Reload",
+      : target.ammo[target.gun] +
+          " / " +
+          g.capacity +
+          ($("mobile").checked ? "" : "    [R] Reload"),
     w - 240 * u,
     bottom - 12 * u,
     16,
@@ -1485,7 +1640,9 @@ function paint(t, dt, round) {
       : !me.hp
         ? round.rules.tdm
           ? "Respawn in " + Math.ceil(me.respawn) + "s"
-          : "Spectating " + target.name + "  [ / ]"
+          : "Spectating " +
+            target.name +
+            ($("mobile").checked ? " · Tap Next" : "  [ / ]")
         : me.down
           ? "Downed · " + Math.ceil(me.down) + "s"
           : outside

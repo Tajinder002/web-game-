@@ -1,10 +1,13 @@
 // Procedural sound effects. Render short layers once and reuse the buffers.
 // The browser generates these locally, so audio adds no multiplayer traffic.
-import { atHouse, water } from "./map.js";
+import { atHouse, water, riverHalfWidth, loopRadius } from "./map.js";
 const TAU = Math.PI * 2;
 export function surface(p) {
   if (water(p)) return "water";
-  if (atHouse(p) || (Math.abs(Math.abs(p.z) - 58) < 3.35 && Math.abs(p.x) < 79))
+  if (
+    atHouse(p) ||
+    (Math.abs(Math.abs(p.z) - 58) < 3.35 && Math.abs(p.x) < riverHalfWidth)
+  )
     return "wood";
   return Math.min(Math.abs(p.z), Math.abs(p.x)) < 5.8 ? "street" : "grass";
 }

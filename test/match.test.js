@@ -79,9 +79,9 @@ test("remote controls only accept known actions, axes and gear", () => {
   assert.equal(input.a, 0);
   assert(!("hp" in input));
 });
-test("all twenty buildings have two accessible doors and a reachable pickup", () => {
-  assert.equal(houses.length, 20);
-  assert.equal(radius, 96);
+test("all thirty-six buildings have two accessible doors and a reachable pickup", () => {
+  assert.equal(houses.length, 36);
+  assert.equal(radius, 144);
   for (const g of houses) {
     const axis = g.turn ? "x" : "z",
       start = { x: g.x, z: g.z };

@@ -1,7 +1,8 @@
 import {
   settings,
   initExtras,
-  reset,
+  respawn,
+  teamStart,
   flight,
   sameTeam,
   hurt,
@@ -76,15 +77,18 @@ export function newRound(roster, fill, options = {}) {
       bot: true,
       phase: Math.random() * TAU,
     });
+  const side = rules.tdm && Math.random() < 0.5 ? -1 : 1;
   const players = list.map((p, i) => ({
     ...p,
-    home: rules.teams
-      ? {
-          x: ((i >> 1) - (Math.ceil(list.length / 2) - 1) * 0.5) * 1.57,
-          z: (i % 2 ? -1 : 1) * (rules.tdm ? 32 : 48),
-          a: i % 2 ? 0 : Math.PI,
-        }
-      : spawns[[0, 4, 2, 6, 1, 5, 3, 7][i]],
+    home: rules.tdm
+      ? teamStart(i, side)
+      : rules.teams
+        ? {
+            x: ((i >> 1) - (Math.ceil(list.length / 2) - 1) * 0.5) * 1.57,
+            z: (i % 2 ? -1 : 1) * 48,
+            a: i % 2 ? 0 : Math.PI,
+          }
+        : spawns[[0, 4, 2, 6, 1, 5, 3, 7][i]],
     pitch: 0,
     zoom: false,
     hp: 100,
@@ -134,6 +138,9 @@ export function safeControls(v = {}) {
     seq: Number.isSafeInteger(v.seq) ? v.seq : 0,
     fire: !!v.fire,
     jump: !!v.jump,
+    deploy: !!v.deploy,
+    hop: Number.isSafeInteger(v.hop) && v.hop > 0 ? v.hop : 0,
+    press: Number.isSafeInteger(v.press) && v.press > 0 ? v.press : 0,
     run: !!v.run,
     reload: !!v.reload,
     quack: !!v.quack,
@@ -184,19 +191,19 @@ export function tick(s, commands, dt) {
   if (s.t < 0) return;
   s.radius = s.rules.tdm
     ? radius
-    : Math.max(0, radius - Math.max(0, s.t - 18) * 1.05);
+    : Math.max(0, radius - Math.max(0, s.t - 18) * (radius / 96) * 1.05);
   for (const d of s.drops) d.timer = Math.max(0, d.timer - dt);
   for (const p of s.players) {
     if (p.left) continue;
     if (!p.hp) {
       p.fallen = Math.max(0, p.fallen - dt);
       if (s.rules.tdm && (p.respawn -= dt) <= 0) {
-        reset(p, p.home);
+        respawn(s, p);
         p.ammo = gear.map((g) => g.capacity);
       }
       continue;
     }
-    const c = p.bot ? botInput(s, p) : commands[p.id] || {};
+    const c = p.bot ? (p.air ? {} : botInput(s, p)) : commands[p.id] || {};
     if (c.frame) {
       // Acknowledge only inputs that were actually simulated.
       p.ack = p.commandFrame === c.frame ? p.ack + 1 : c.frame;
@@ -277,6 +284,9 @@ export function stepPlayer(s, p, c, dt, predict = false) {
   if (c.pitch != null) p.pitch = pitchLimit(c.pitch);
   p.zoom = !!c.zoom;
   p.first = !!c.first;
+  // A brief click may begin and end between simulation ticks.
+  const tapped = c.press && c.press !== p.press;
+  if (tapped) p.press = c.press;
   if (p.air) {
     flight(s, p, c, dt);
     return;
@@ -292,6 +302,11 @@ export function stepPlayer(s, p, c, dt, predict = false) {
       return;
     }
   }
+  if (c.hop && p.hop !== c.hop) {
+    p.hop = c.hop;
+    c = { ...c, jump: true };
+  }
+  const tapAction = c.seq && c.seq !== p.seq ? c.action : "";
   const blocked = movePlayer(s, p, c, dt);
   if (!predict && (Math.hypot(p.x, p.z) > s.radius || !s.radius)) {
     p.hp = Math.max(0, p.hp - dt * (s.radius ? 10 : 35));
@@ -302,7 +317,7 @@ export function stepPlayer(s, p, c, dt, predict = false) {
     }
   }
   if (p.down || blocked) return;
-  if (c.quack && !p.quack) {
+  if ((c.quack || tapAction === "quack") && !p.quack) {
     p.quack = 3;
     p.emote = 1.6;
     event(s, "quack", p, "HONK!");
@@ -315,9 +330,12 @@ export function stepPlayer(s, p, c, dt, predict = false) {
   if (p.reload > 0) {
     p.reload = Math.max(0, p.reload - dt);
     if (!p.reload) p.ammo[p.gun] = g.capacity;
-  } else if (!p.ammo[p.gun] || (c.reload && p.ammo[p.gun] < g.capacity))
+  } else if (
+    !p.ammo[p.gun] ||
+    ((c.reload || tapAction === "reload") && p.ammo[p.gun] < g.capacity)
+  )
     p.reload = 1.25;
-  else if (c.fire && !p.cd) {
+  else if ((c.fire || tapped) && !p.cd) {
     p.ammo[p.gun]--;
     p.cd = g.delay;
     event(s, "fire", p, String(p.gun));

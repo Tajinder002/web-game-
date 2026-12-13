@@ -9,7 +9,15 @@ import {
   shadow,
   crate,
 } from "./art.js";
-import { panels, woods, bridges, houses, atHouse } from "./map.js";
+import {
+  panels,
+  woods,
+  bridges,
+  houses,
+  atHouse,
+  radius,
+  riverHalfWidth,
+} from "./map.js";
 const white = 0xfff6d5,
   navy = 0x182d51,
   red = 0xf54938,
@@ -281,8 +289,8 @@ export function landscape(root) {
       );
   }
   for (let i = 0; i < 24; i++) {
-    const x = 112 * Math.cos(i * 0.262),
-      z = 112 * Math.sin(i * 0.262),
+    const x = (radius + 18) * Math.cos(i * 0.262),
+      z = (radius + 18) * Math.sin(i * 0.262),
       h = 13 + 11 * Math.cos(i * 3.7) ** 2;
     cylinder(
       park,
@@ -299,8 +307,12 @@ export function landscape(root) {
   }
   for (const j of [-1, 1]) {
     const z = j * 58;
-    box(park, 0x16b7d5, 0, 0.035, z, 155, 0.052, 6.72);
-    for (let i = -38; i <= 38; i++)
+    box(park, 0x16b7d5, 0, 0.035, z, riverHalfWidth * 2, 0.052, 6.72);
+    for (
+      let i = -Math.floor(riverHalfWidth / 2);
+      i <= Math.floor(riverHalfWidth / 2);
+      i++
+    )
       box(
         park,
         0x6ce9eb,

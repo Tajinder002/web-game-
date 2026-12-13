@@ -4,7 +4,7 @@ import { safeControls, stepPlayer } from "./match.js";
 // Each snapshot stands on its own relative to match start. Skipping a queued
 // snapshot must never lose a door change, inventory item or player departure.
 const fields =
-  "x y z a pitch hp shield ground vy gun reload cd zoom first down revive respawn kills deaths left fallen quack emote hit moving stance slide slideWait scale slip chick guard air ride climb jumpLock seq ack bagSize".split(
+  "x y z a pitch hp shield ground vy gun reload cd zoom first down revive respawn kills deaths left fallen quack emote hit moving stance slide slideWait scale slip chick guard air ride climb jumpLock press hop seq ack bagSize".split(
     " ",
   );
 const q = (n) =>
@@ -136,6 +136,9 @@ export function guestSync(start, id, feedback = noop) {
       const buttons = [
         c.seq,
         c.fire,
+        c.press,
+        c.deploy,
+        c.hop,
         c.zoom,
         c.jump,
         c.gun,

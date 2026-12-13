@@ -80,6 +80,8 @@
           <div class="field">
             <input
               id="code"
+              autocapitalize="characters"
+              enterkeyhint="go"
               placeholder="ABC123"
               maxlength="6"
               autocomplete="off"
@@ -127,7 +129,7 @@
       <div id="touch" hidden>
         <div id="stick"><div></div></div>
         <div id="touchTop">
-          <button data-key="Escape">II</button
+          <button data-key="Escape" aria-label="Pause">II</button
           ><button data-key="KeyV">View</button
           ><button data-key="Tab">Score</button
           ><button data-key="KeyI">Bag</button
@@ -137,10 +139,11 @@
           <button data-key="KeyC">Duck</button
           ><button data-key="KeyZ">Crawl</button
           ><button data-key="KeyR">Reload</button>
-          <button data-key="KeyE">Use</button
-          ><button data-key="zoom">Aim</button
-          ><button data-key="Space">Jump</button>
-          <button data-key="swap">Swap</button
+          <button id="useTouch" data-key="KeyE">Use</button
+          ><button id="aimTouch" data-key="zoom" aria-pressed="false">
+            Aim</button
+          ><button id="jumpTouch" data-key="Space">Jump</button>
+          <button id="swapTouch" data-key="swap">Swap</button
           ><button data-key="KeyF" id="shoot">Fire</button>
         </div>
       </div>
@@ -272,8 +275,8 @@
           Drive with WASD. Find gold ladders on outside walls. Red and blue
           pickups heal and protect you. Gold supply drops expand your backpack.
           On touchscreens, drag the left stick to move and swipe the right side
-          to look. Push the stick to the edge to sprint. Tap Swap to change
-          spectator.
+          to look. Tap Aim to zoom, then hold and drag Fire to shoot and turn.
+          Push the stick to the edge to sprint. Tap Next to change spectator.
         </p>
         <button id="got" class="primary">Got It</button>
       </section>

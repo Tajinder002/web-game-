@@ -10,9 +10,9 @@ Open **Match Setup** on the home screen or in the host's lobby. Choose Easy, Nor
 
 - **Battle Royale** has a shrinking ring and one winner. The ring starts closing after 18 seconds.
 - **1v1, 2v2 and 4v4** split the room into Sun and Wave in alternating join order. The last team standing wins. Fill missing places with bots or bring a full group.
-- **Team Deathmatch** gives you four-second respawns. Race to 5, 10 or 15 KOs, or lead at the three-minute mark.
+- **Team Deathmatch** starts the teams behind separate blocks. Four seconds after elimination you return at a random spot at least 32 units from opponents, with two seconds of protection. The game favors cover and avoids your last position. Race to 5, 10 or 15 KOs, or lead at the three-minute mark.
 
-Outside Team Deathmatch, the host can enable a parachute start. Jump from the plane, steer toward the airport, school, hospital or mall, then explore 20 buildings. Use stairs and gold ladders to reach rooftops. Doors and glass panels can break. Cross the shallow rivers on foot or use the bridges to drive between the forests. The mountains around the island are scenery.
+Outside Team Deathmatch, the host can enable a parachute start. Jump from the plane, steer toward the airport, school, hospital or mall, then explore 36 buildings across the 288-unit-wide island. Use stairs and gold ladders to reach rooftops. Doors and glass panels can break. Cross the shallow rivers on foot or use the bridges to drive between the forests. The mountains around the island are scenery.
 
 ## Play in Chrome
 
@@ -26,6 +26,16 @@ Direct online rooms use PeerJS Cloud to introduce browsers, then exchange match 
 ## Share through Render
 
 The root `render.yaml` on the `cluck-royale` branch defines a single Node web service. Select that branch for the Blueprint and keep the path as `render.yaml`. Once the service is live, send friends its HTTPS address. Everyone should refresh the same address after an update and use a **new** room code. A downloaded file and a hosted page use different room networks.
+
+## Play with a phone and a computer
+
+Open the same hosted game link on both devices. Either player can create a room. The other taps **Join Room** and enters the six-character code. Turn the phone sideways for a wider view. Touch controls and Low graphics are selected automatically on phones. You can change both in **Settings**.
+
+- Move with the left stick. Push it all the way to sprint. Swipe the play area to look around.
+- Tap **Drop** on the plane. Steer with the stick and hold **Dive** to land faster.
+- Tap **Aim** to toggle zoom. Hold **Fire** and drag to turn while moving. Tap **Reload** or **Swap** as needed.
+- Tap **Duck** or **Crawl** again to stand. Use **Bag** for items and **Use** for doors and vehicles. Hold **Use** to revive a teammate.
+- Hold **Score** for the leaderboard. Tap **View** to change perspective.
 
 ## Play on the same Wi-Fi
 
@@ -48,7 +58,7 @@ The included Node server runs each hosted match and sends updates directly to th
 | Look and aim | Mouse or arrow keys |
 | First-person or third-person view | V |
 | Zoom | Hold right mouse button |
-| Fire | Hold left click or F |
+| Fire | Tap or hold left click, including while zoomed, or press F |
 | Sprint or descend faster | Shift |
 | Jump, deploy parachute or climb a ladder | Space |
 | Crouch, crawl or slide while running | C, Z or Shift + C |

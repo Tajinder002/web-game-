@@ -1,5 +1,8 @@
 // Shared by the renderer and the host. Each wall section is also a solid.
-export const radius = 96,
+export const radius = 144,
+  loopRadius = 94,
+  roadLength = 242,
+  riverHalfWidth = Math.floor(Math.sqrt((radius - 2) ** 2 - 58 ** 2)),
   panels = [],
   houses = [],
   props = [],
@@ -169,11 +172,11 @@ for (const sx of [-1, 1])
       { x: sx * 18, z: sz * 4, kind: "peel" },
     );
   }
-export const bridges = [-30, 0, 30];
+export const bridges = [-74, -30, 0, 30, 74];
 export function water(p) {
   return (
     Math.abs(Math.abs(p.z) - 58) < 3.35 &&
-    Math.abs(p.x) < 79 &&
+    Math.abs(p.x) < riverHalfWidth &&
     !bridges.some((x) => Math.abs(p.x - x) < 4.5)
   );
 }
@@ -192,6 +195,54 @@ for (const sx of [-1, 1])
       solid(x, z, 0.62, 0.62, 0, 5.2);
     }
   }
+// Four outer neighborhoods along the coastal loop. Append them so the
+// original town, landmark IDs and doors keep the same order.
+const districts = ["MARINA", "SUNSET", "PALMS", "CORAL"];
+let district = 0;
+for (const sx of [-1, 1])
+  for (const sz of [-1, 1]) {
+    const label = districts[district++];
+    for (const [x, z, turn, name] of [
+      [15, 108, true, "CAFE"],
+      [108, 15, false, "DEPOT"],
+      [80, 74, sx === sz, "LODGE"],
+      [16, 80, true, "MART"],
+    ]) {
+      house(sx * x, sz * z, turn);
+      houses.at(-1).label = label + " " + name;
+    }
+    for (const [x, z, type] of [
+      [8, 103, "palm"],
+      [25, 108, "box"],
+      [26, 113, "palm"],
+      [10, 119, "rock"],
+      [31, 82, "box"],
+      [41, 106, "rock"],
+      [52, 104, "palm"],
+      [56, 102, "box"],
+      [67, 90, "rock"],
+      [72, 80, "box"],
+      [89, 70, "palm"],
+      [94, 78, "rock"],
+      [101, 42, "box"],
+      [105, 38, "palm"],
+      [114, 31, "rock"],
+      [122, 17, "palm"],
+      [107, 24, "box"],
+      [120, 9, "box"],
+      [82, 19, "rock"],
+      [81, 23, "palm"],
+      [68, 37, "box"],
+      [11, 72, "box"],
+      [29, 122, "palm"],
+      [47, 117, "box"],
+    ])
+      prop(sx * x, sz * z, type);
+    loot.push(
+      { x: sx * 61, z: sz * 94, kind: "shield" },
+      { x: sx * 111, z: sz * 47, kind: "heal" },
+    );
+  }
 export function local(g, p) {
   return g.turn
     ? { u: g.z - p.z, v: p.x - g.x }
@@ -206,6 +257,31 @@ export function atHouse(p) {
       Math.abs(g.x - p.x) < g.w / 2 + 0.5 &&
       Math.abs(g.z - p.z) < g.d / 2 + 0.5,
   );
+}
+// Keep a footprint clear of scenery. The parachute can pass above low
+// objects, then settle beside one if the player comes straight down on it.
+export function clearGround(p, pad = 0.6) {
+  return (
+    Math.hypot(p.x, p.z) < radius - 1 &&
+    !atHouse(p) &&
+    trace({ x: p.x, y: 0.12, z: p.z }, { x: 0, y: 2, z: 0 }, 1, pad) === 1
+  );
+}
+export function landingSite(p) {
+  const g = atHouse(p);
+  if (g) return { x: p.x, z: p.z, y: g.height };
+  if (clearGround(p)) return { x: p.x, z: p.z, y: 0 };
+  for (let r = 0.4; r < 9; r += 0.4) {
+    for (let i = 0; i < 16; i++) {
+      const angle = (i * Math.PI) / 8;
+      const spot = {
+        x: p.x + r * Math.sin(angle),
+        z: p.z + r * Math.cos(angle),
+      };
+      if (clearGround(spot)) return { ...spot, y: 0 };
+    }
+  }
+  return { x: p.x, z: p.z, y: 0 };
 }
 export function floorAt(p) {
   const g = atHouse(p);
@@ -352,13 +428,34 @@ const canWalk = (a, b) =>
 let grid;
 function navigate(start, goal) {
   if (!grid) {
-    grid = Array.from({ length: size }, (_, i) => {
+    // Index the obstacles that can overlap each two-unit edge once. This
+    // keeps the first bot route from interrupting everyone's parachute drop.
+    const nearby = Array.from({ length: size }, () => []);
+    for (const wall of colliders) {
+      const left = Math.ceil((wall.left + radius - 2.5) / 2),
+        right = Math.floor((wall.right + radius + 2.5) / 2);
+      const back = Math.ceil((wall.back + radius - 2.5) / 2),
+        front = Math.floor((wall.front + radius + 2.5) / 2);
+      for (let z = back; z <= front; z++)
+        for (let x = left; x <= right; x++) nearby[z * side + x].push(wall);
+    }
+    grid = Array.from({ length: size }, () => []);
+    for (let i = 0; i < size; i++) {
       const p = point(i);
-      if (Math.hypot(p.x, p.z) > 95) return [];
-      return [-1, 1, side, -side]
-        .map((k) => i + k)
-        .filter((j) => canWalk(p, point(j)));
-    });
+      if (Math.hypot(p.x, p.z) > radius - 1) continue;
+      for (const j of [i + 1, i + side]) {
+        const q = point(j);
+        if (Math.hypot(q.x, q.z) > radius - 1) continue;
+        if (
+          nearby[i].length &&
+          trace(p, { x: q.x - p.x, z: q.z - p.z }, 1, 0.433, true, nearby[i]) <
+            1
+        )
+          continue;
+        grid[i].push(j);
+        grid[j].push(i);
+      }
+    }
   }
   const queue = new Int16Array(size),
     parent = new Int16Array(size).fill(-1);
@@ -403,6 +500,9 @@ function navigate(start, goal) {
   while (parent[best] !== best && !canWalk(start, point(best)))
     best = parent[best];
   return point(best);
+}
+export function resetPath(p) {
+  paths.delete(p);
 }
 export function waypoint(p, goal, t) {
   if (canWalk(p, goal)) return goal;

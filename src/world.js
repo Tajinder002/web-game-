@@ -12,7 +12,7 @@ import {
   crate,
 } from "./art.js";
 import { TAU } from "./match.js";
-import { houses, props, radius, loot } from "./map.js";
+import { houses, props, radius, loot, loopRadius, roadLength } from "./map.js";
 export function scenery(scene) {
   const sky = mesh(
     scene,
@@ -39,7 +39,7 @@ export function scenery(scene) {
   sky.renderOrder = -3;
   const sea = mesh(
     scene,
-    new T.PlaneGeometry(300, 300),
+    new T.PlaneGeometry(620, 620),
     new T.ShaderMaterial({
       uniforms: { time: { value: 0 } },
       vertexShader:
@@ -101,9 +101,9 @@ export function scenery(scene) {
     sky.material.uniforms.night.value = night;
     sky.material.uniforms.rainy.value = Number(rainy);
     distant.scale.set(
-      playing ? 1.72 : 1,
+      playing ? (radius + 20) / 54 : 1,
       playing ? 1.22 : 1,
-      playing ? 1.72 : 1,
+      playing ? (radius + 20) / 54 : 1,
     );
     sky.position.copy(camera.position);
     sea.material.uniforms.time.value = t;
@@ -345,15 +345,52 @@ function building(root, g) {
   bake(block);
 }
 function boulevards(decor) {
+  for (const [r, width, color, y] of [
+    [loopRadius, 8, 0x768796, 0.018],
+    [loopRadius - 3.72, 0.15, 0xfff6dc, 0.024],
+    [loopRadius + 3.72, 0.15, 0xfff6dc, 0.024],
+  ]) {
+    const strip = mesh(
+      decor,
+      new T.RingGeometry(r - width / 2, r + width / 2, 144),
+      color,
+      0,
+      y,
+      0,
+    );
+    strip.rotation.x = -Math.PI / 2;
+  }
+  for (let i = 0; i < 144; i++) {
+    const a = (i * TAU) / 144;
+    box(
+      decor,
+      0xffdf81,
+      loopRadius * Math.sin(a),
+      0.026,
+      loopRadius * Math.cos(a),
+      2.1,
+      0.01,
+      0.17,
+    ).rotation.y = a;
+  }
   for (const direction of [0, 1]) {
     const street = group(decor);
     street.rotation.y = (direction * Math.PI) / 2;
     const y = 0.012 + direction * 0.006;
-    box(street, 0x8493a5, 0, y, 0, 8, 0.01, 132);
+    box(street, 0x8493a5, 0, y, 0, 8, 0.01, roadLength);
     for (const s of [-1, 1]) {
-      box(street, 0xfce4ae, 4.95 * s, y, 0, 1.9, 0.022, 130);
-      box(street, 0xfff6dc, 3.72 * s, y + 0.01, 0, 0.104, 0.012, 131);
-      for (let j = 0; j < 15; j++)
+      box(street, 0xfce4ae, 4.95 * s, y, 0, 1.9, 0.022, roadLength - 2);
+      box(
+        street,
+        0xfff6dc,
+        3.72 * s,
+        y + 0.01,
+        0,
+        0.104,
+        0.012,
+        roadLength - 1,
+      );
+      for (let j = 0; j < 28; j++)
         box(
           street,
           0xffdf81,
@@ -373,12 +410,12 @@ export function island(scene) {
   const root = group(scene),
     decor = group(root);
   sand(decor, radius + 0.35);
-  cylinder(decor, 0x93d764, 0, -0.095, 0, 85, 85, 0.2, 96);
+  cylinder(decor, 0x93d764, 0, -0.095, 0, radius - 12, radius - 12, 0.2, 96);
   boulevards(decor);
   landscape(root);
-  for (let i = 0; i < 670; i++) {
+  for (let i = 0; i < 980; i++) {
     const a = i * 2.4,
-      r = Math.sqrt(i / 670) * 68,
+      r = Math.sqrt(i / 980) * (radius - 14),
       x = r * Math.sin(a),
       z = r * Math.cos(a);
     if (Math.min(Math.abs(x), Math.abs(z)) < 6.2) continue;

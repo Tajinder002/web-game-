@@ -414,6 +414,7 @@ b {
     top: 4%;
   }
   #panel {
+    left: 50%;
     top: 73.7%;
   }
   #choose {
@@ -696,5 +697,163 @@ body.touch #perf {
     left: 50%;
     top: 72%;
     max-height: 53vh;
+  }
+}
+/* Thumb controls share the same input state as desktop. */
+body.touch {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  --safe-right: max(2vw, env(safe-area-inset-right));
+  --safe-left: max(4vw, env(safe-area-inset-left));
+  --safe-bottom: max(14px, env(safe-area-inset-bottom));
+}
+body.touch input {
+  user-select: text;
+  -webkit-user-select: text;
+  font-size: max(16px, 1.5em);
+}
+body.touch #tools,
+body.touch #perf,
+body.touch #actions,
+body.touch #touchTop {
+  right: var(--safe-right);
+}
+body.touch #tools,
+body.touch #perf {
+  top: max(8px, env(safe-area-inset-top));
+}
+#touch {
+  padding-bottom: var(--safe-bottom);
+}
+#touch button {
+  padding: 0;
+  width: clamp(42px, 11.2vmin, 72px);
+  font-size: clamp(11px, 2.6vmin, 17px);
+  font-family: pop;
+}
+#touch button:active,
+#touch button[aria-pressed="true"] {
+  background: #2f98d8;
+  border-color: white;
+}
+#touch #shoot {
+  font: clamp(16px, 4vmin, 24px) pop;
+  letter-spacing: 0.02em;
+}
+#touch #shoot:active {
+  background: #fff0a6;
+}
+#stick {
+  left: var(--safe-left);
+  width: clamp(92px, 25vmin, 148px);
+}
+#stick,
+#actions {
+  bottom: calc(var(--safe-bottom) + clamp(51px, 13vmin, 104px));
+}
+#touchTop {
+  top: max(38px, calc(env(safe-area-inset-top) + 31px));
+}
+#touchTop button {
+  width: clamp(43px, 11vmin, 68px);
+  min-height: 34px;
+}
+#touch.flight #actions {
+  display: block;
+}
+#touch.flight #actions button:not(#jumpTouch) {
+  display: none;
+}
+#touch.flight #jumpTouch {
+  width: clamp(68px, 18vmin, 94px);
+  font-size: clamp(16px, 4vmin, 25px);
+  background: #ffca35;
+  color: #122748;
+  border: 3px solid #fff8;
+}
+body.touch #hint {
+  bottom: calc(var(--safe-bottom) + 16vh);
+  max-width: clamp(150px, 35vw, 320px);
+  font-size: clamp(11px, 2.7vmin, 17px);
+}
+body.touch #feed {
+  top: calc(45px + max(38px, env(safe-area-inset-top)));
+  font-size: 11px;
+  max-width: 34vw;
+  line-height: 1.25;
+}
+body.touch #pack,
+body.touch #board {
+  z-index: 3;
+}
+body.touch #pack button {
+  min-height: 40px;
+}
+body.touch #pack:not([hidden]) ~ #touch {
+  visibility: hidden;
+}
+body.touch #panel {
+  max-width: 88vw;
+}
+@media (orientation: portrait) {
+  body.touch #panel {
+    top: 71%;
+    max-height: 53dvh;
+    font-size: min(3.18vw, 1.37dvh);
+  }
+  body.touch #tools {
+    top: max(16px, env(safe-area-inset-top));
+  }
+  body.touch #touchTop {
+    top: max(98px, calc(env(safe-area-inset-top) + 78px));
+  }
+  body.touch #stats {
+    top: max(51px, calc(env(safe-area-inset-top) + 32px));
+    left: auto;
+    right: var(--safe-right);
+    transform: none;
+  }
+  body.touch #feed {
+    top: max(144px, calc(env(safe-area-inset-top) + 119px));
+    max-width: 65vw;
+  }
+  body.touch #notice {
+    top: 27vh;
+  }
+  body.touch #hint {
+    bottom: max(36vh, calc(206px + var(--safe-bottom)));
+    max-width: 80vw;
+    width: max-content;
+  }
+  body.touch #stick,
+  body.touch #actions {
+    bottom: calc(var(--safe-bottom) + 11vh);
+  }
+  body.touch #actions {
+    gap: 7px;
+  }
+  body.touch #actions button:not(#shoot):not(#jumpTouch) {
+    width: clamp(44px, 12vw, 72px);
+  }
+  body.touch #touch:not(.flight) #jumpTouch {
+    width: clamp(44px, 12vw, 72px);
+  }
+}
+@media (max-height: 380px) and (orientation: landscape) {
+  body.touch #actions,
+  body.touch #stick {
+    bottom: calc(44px + var(--safe-bottom));
+  }
+  body.touch #touchTop button {
+    min-height: 29px;
+  }
+  body.touch #feed {
+    left: 25vw;
+    right: auto;
+    top: 13vh;
+    text-align: left;
+  }
+  body.touch #notice {
+    top: 20vh;
   }
 }

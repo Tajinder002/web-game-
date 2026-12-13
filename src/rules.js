@@ -1,6 +1,11 @@
 import {
   place,
   atHouse,
+  houses,
+  clearGround,
+  landingSite,
+  clearLine,
+  resetPath,
   ladder,
   floorAt,
   ceiling,
@@ -84,6 +89,12 @@ export function reset(p, spawn) {
     emote: 0,
     hit: 0,
     fallen: 0,
+    jumpLock: false,
+    slideWait: 0,
+    moving: false,
+    zoom: false,
+    quack: 0,
+    help: false,
     cd: 0,
   });
 }
@@ -92,7 +103,7 @@ export function flight(s, p, c, dt) {
     p.x = s.plane.x;
     p.z = s.plane.z;
     p.y = 33;
-    if (s.t >= 0 && (c.jump || s.t >= p.dropTime)) {
+    if (s.t >= 0 && (c.deploy || c.jump || s.t >= p.dropTime)) {
       p.air = 1;
       event(s, "jump", p, "Wheee!");
     }
@@ -102,35 +113,104 @@ export function flight(s, p, c, dt) {
   const vx = p.bot ? side * Math.sin(p.slot + 1) * 0.75 : c.x || 0,
     vz = p.bot ? -Math.cos(p.slot + 1) * 0.8 : c.z || 0;
   const rate = (dt * 11) / Math.max(1, Math.hypot(vx, vz));
-  const x = p.x + vx * rate,
-    z = p.z + vz * rate;
-  if (Math.hypot(x, z) < radius - 1) {
-    const pos = { x, z, y: p.y },
-      g = atHouse(pos);
-    if (
-      (g && p.y >= g.height) ||
-      (!g && trace({ x, y: 0.5, z }, { x: 0, z: 0, y: 1 }, 1, 0.45) === 1)
-    ) {
-      p.x = x;
-      p.z = z;
-    }
+  // Test walls at foot height, never against the ground far below us.
+  // Resolve both axes separately to preserve steering along an edge.
+  for (const [axis, d] of [
+    ["x", vx],
+    ["z", vz],
+  ]) {
+    const pos = { x: p.x, z: p.z };
+    pos[axis] += d * rate;
+    const roof = atHouse(pos);
+    if (!roof || p.y >= roof.height) p[axis] = pos[axis];
   }
+  const dist = Math.hypot(p.x, p.z);
+  if (dist >= radius - 1.2) {
+    p.x *= (radius - 1.2) / dist;
+    p.z *= (radius - 1.2) / dist;
+  }
+  p.moving = !!(vx || vz);
   p.y -= dt * (c.run ? 11 : 6.4);
-  const h = atHouse(p)?.height || 0;
-  if (p.y <= h) {
+  if (p.y <= (atHouse(p)?.height || 0)) {
+    Object.assign(p, landingSite(p));
     p.air = 0;
-    p.y = p.ground = h;
+    p.ground = p.y;
     p.guard = 1.4;
     p.vy = 0;
+    p.jumpLock = !!c.jump;
   }
 }
+
+// Start behind different city blocks instead of facing down the same street.
+export function teamStart(slot, side) {
+  const sign = slot % 2 ? -1 : 1;
+  const x = sign * side * (30 + 3 * ((slot >> 1) % 2)),
+    z = sign * (44 + 3 * (slot >> 2));
+  return { x, z, a: Math.atan2(-x, -z) };
+}
+
+function spawnSpot(s, p) {
+  const others = s.players.filter((q) => q !== p && q.hp && !q.left);
+  const enemies = others.filter((q) => !sameTeam(p, q));
+  let best,
+    score = -Infinity;
+  // Sample across the island, then try sheltered corners near each building.
+  // Score only open, dry ground. Prefer cover from every living opponent.
+  function consider(spot) {
+    if (
+      distance(spot, p) < 25 ||
+      distance(spot, p.home) < 16 ||
+      (p.lastSpawn && distance(spot, p.lastSpawn) < 16) ||
+      water(spot) ||
+      (Math.abs(spot.x + 76) < 7 && Math.abs(spot.z + 13) < 5) ||
+      !clearGround(spot, 1.3) ||
+      s.vehicles.some((v) => distance(spot, v) < 4) ||
+      s.traps.some((t) => distance(spot, t) < 4) ||
+      others.some((q) => distance(spot, q) < 6)
+    )
+      return;
+    const nearest = Math.min(...enemies.map((q) => distance(q, spot)));
+    if (nearest < 32) return;
+    const visible = enemies.filter((q) =>
+      clearLine({ x: q.x, y: q.y + 1.9, z: q.z }, { ...spot, y: 1.9 }),
+    ).length;
+    const value = -visible * 100 + (nearest <= 100 ? 1 : 0) + Math.random();
+    if (value > score) {
+      best = spot;
+      score = value;
+    }
+  }
+  for (let i = 0; i < 90; i++) {
+    const angle = Math.random() * Math.PI * 2,
+      r = Math.sqrt(Math.random()) * (radius - 7);
+    consider({ x: r * Math.sin(angle), z: r * Math.cos(angle) });
+  }
+  for (const g of houses) {
+    for (const side of [-1, 1]) {
+      consider(place(g, side * 8.5, 3.1));
+      consider(place(g, 3.5, side * 8.3));
+    }
+  }
+  // A map-wide fallback for a crowded corner or an unlucky random sample.
+  if (!best)
+    for (let x = -120; x <= 120; x += 12)
+      for (let z = -120; z <= 120; z += 12) consider({ x, z });
+  return { ...best, a: Math.atan2(-best.x, -best.z) };
+}
+export function respawn(s, p) {
+  const spot = spawnSpot(s, p);
+  resetPath(p);
+  reset(p, spot);
+  p.lastSpawn = spot;
+}
+
 export function initExtras(s) {
   s.score = [0, 0];
   s.broken = panels.map(() => false);
   s.traps = [];
   s.crates = [];
   s.plane = { x: 0, z: 72 };
-  s.vehicles = Array.from({ length: 12 }, (_, i) => {
+  s.vehicles = Array.from({ length: 20 }, (_, i) => {
     const pos = [
       [-2, 52],
       [2, -52],
@@ -144,6 +224,14 @@ export function initExtras(s) {
       [-13, -3],
       [2, -12],
       [-2, 12],
+      [-2, 103],
+      [2, -103],
+      [103, 2],
+      [-103, -2],
+      [66, 67],
+      [-66, 67],
+      [-66, -67],
+      [66, -67],
     ][i];
     return {
       x: pos[0],

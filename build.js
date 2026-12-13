@@ -1,4 +1,4 @@
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 import { readFileSync, writeFileSync } from "node:fs";
 const read = (f) => readFileSync(f, "utf8");
 const font = (name, w) =>
@@ -21,7 +21,13 @@ const js = (
     target: "chrome105",
   })
 ).outputFiles[0].text;
-const css = read("src/style.css")
+const css = (
+  await transform(read("src/style.css"), {
+    loader: "css",
+    minify: true,
+    target: "chrome105",
+  })
+).code
   .replace("DISPLAYFONT", font("lilita-one", 400))
   .replace("BODYFONT", font("nunito", 800));
 const html = read("src/template.html")
