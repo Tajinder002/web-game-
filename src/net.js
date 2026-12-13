@@ -7,8 +7,8 @@ export function randomCode() {
     (v) => abc[v % abc.length],
   ).join("");
 }
-// Both transports expose the same star topology. Guests only exchange
-// messages with the host, who assigns their in-game identity.
+// The room creator manages the lobby. Hosted matches talk directly to the
+// server. File-based rooms use direct connections to the creator instead.
 export function network(code, host, hooks) {
   let stopped = false,
     peer,
@@ -26,10 +26,9 @@ export function network(code, host, hooks) {
     if (stopped) return false;
     const realtime =
       data?.kind === "move" || (data?.kind === "state" && !data.final);
-    const limit = host ? 12288 : 2048;
+    const limit = host && !relay ? 12288 : 2048;
     if (ws?.readyState === 1) {
       if (realtime && ws.bufferedAmount > limit) return false;
-      // One upload per host tick, regardless of how many friends are playing.
       ws.send(JSON.stringify([id, data]));
       return true;
     }

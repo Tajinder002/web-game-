@@ -19,7 +19,7 @@ Outside Team Deathmatch, the host can enable a parachute start. Jump from the pl
 1. Download this branch with **Code → Download ZIP**, extract it and double-click **index.html**. Each friend needs the same version. No build is needed.
 2. Choose your nickname and character. Try **Play vs Bots** offline, or choose **Create Room**.
 3. Send the six-character code to your friends. They choose **Join Room** and enter it. The host chooses whether to add bots and clicks **Start Match**.
-4. Click the arena to capture the mouse. Keep the host tab open and in the foreground. The host runs the match. After a round, the host can choose **Back to Room** to play again.
+4. Click the arena to capture the mouse. Keep the room creator’s tab open. When playing from downloaded files, the creator’s browser runs the match and should stay in the foreground. After a round, the host can choose **Back to Room** to play again.
 
 Direct online rooms use PeerJS Cloud to introduce browsers, then exchange match data over WebRTC. Share codes only with friends you trust. A peer connection can reveal network addresses to the other players. Connections depend on public signaling availability and the networks on both ends. If creating or joining a room fails, use the server below.
 
@@ -38,7 +38,7 @@ npm start
 
 The host opens <http://localhost:8080>. Everyone else opens the **Same Wi-Fi** address printed in the terminal. Use the room buttons as above. All players must open the server page for this mode. Rooms created from the downloaded file use a separate network.
 
-The included Node server serves the game and forwards WebSocket messages. It can also run as one Node web service with WebSocket support, using `npm ci` to install and `npm start` to serve on the host's `PORT`. All players use that service's HTTPS URL. Rooms live in memory and disappear when the host leaves or the process stops. This is a casual friends game with a player-hosted simulation.
+The included Node server runs each hosted match and sends updates directly to the players over WebSockets. It can also run as one Node web service with WebSocket support, using `npm ci` to install and `npm start` to serve on the host's `PORT`. All players use that service's HTTPS URL. Rooms live in memory and disappear when the host leaves or the process stops.
 
 ## Controls
 
@@ -67,9 +67,9 @@ Gold supply drops double backpack space from six to twelve slots. Drop a banana 
 
 ## Multiplayer performance
 
-Guests simulate their own movement immediately, then reconcile it with the host's confirmed position. The host decides hits, revives, pickups and results. A hosted room sends one compact update to the relay for all eligible guests. Slower connections can skip old updates without missing permanent changes.
+On Render and the same Wi-Fi server, the game runs at 60 simulation steps per second and sends up to 20 updates per second to each player. A slow or backgrounded room creator no longer sets the pace for everyone. Each browser predicts its own movement immediately and smooths other players’ movement between updates. A stalled connection only slows updates for that player.
 
-Turn on **FPS & ping** in **Settings** to check frame rate and round-trip delay. The host sees the first guest’s ping. Keep the host tab in the foreground. Try Low graphics on slower devices. A slow connection can still delay other players' positions and hit confirmation.
+Turn on **FPS & ping** in **Settings**. The **Server** label next to the ping confirms the hosted version is running. Ping measures the round trip to the game server. If FPS is low, try Low graphics. Very high ping or a connection outage can still cause missed movement and delayed hit feedback.
 
 ## Development
 

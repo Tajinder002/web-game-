@@ -1,3 +1,4 @@
+import { motionBuffer } from "./motion.js";
 import { safeControls, stepPlayer } from "./match.js";
 
 // Each snapshot stands on its own relative to match start. Skipping a queued
@@ -109,6 +110,7 @@ function predict(s, p, input, feedback) {
 }
 export function guestSync(start, id, feedback = noop) {
   const base = structuredClone(start);
+  const motion = motionBuffer(id);
   let history = [],
     frame = 0,
     seen = 0,
@@ -118,6 +120,7 @@ export function guestSync(start, id, feedback = noop) {
   const offset = { x: 0, z: 0 };
 
   return {
+    display: motion.sample,
     // Ease out small corrections only. Movement entered this frame is always
     // visible immediately. Never ease through a respawn or a vehicle change.
     correction(dt) {
@@ -170,6 +173,7 @@ export function guestSync(start, id, feedback = noop) {
       seen = m.n;
       const next = restore(base, m.state),
         p = local(next);
+      motion.push(next);
       if (!p.hp || next.t < 0 || p.deaths !== local(s).deaths) history = [];
       // Roll back to the host's last confirmed tick, then replay only
       // unconfirmed input without duplicating sounds or awarding points.

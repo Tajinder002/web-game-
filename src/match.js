@@ -250,7 +250,7 @@ export function tick(s, commands, dt) {
 }
 
 // Guests use the same collision, flight, driving and animation rules immediately.
-// Only the host advances projectiles, damage, eliminations and scores.
+// Only the match simulation advances projectiles, damage, eliminations and scores.
 export function stepPlayer(s, p, c, dt, predict = false) {
   if (c.a != null) p.a = c.a;
   if (c.pitch != null) p.pitch = pitchLimit(c.pitch);

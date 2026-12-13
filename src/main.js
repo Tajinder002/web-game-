@@ -360,7 +360,7 @@ function connect(host, code) {
   roster = [self()];
   myId = "0";
   $("wait").textContent = relay
-    ? "Connecting to the local room server…"
+    ? "Connecting to the game server…"
     : "Keep this tab open during the match.";
   $("toast").hidden = true;
   page("loading");
@@ -404,7 +404,12 @@ function connect(host, code) {
         ping = Math.max(0, Math.round(performance.now() - m.ts));
         return;
       }
-      if (host) {
+      if (relay && key === "server" && m.kind === "retry") {
+        showLobby();
+        toast("Players changed. Check the room and start again.");
+        return;
+      }
+      if (host && !(relay && key === "server")) {
         if (m.kind === "hello" && !peers.has(key)) {
           if (playing || roster.length >= rules.capacity) {
             net.send(key, { kind: "busy" });
@@ -469,7 +474,15 @@ function broadcast(kind) {
   }
 }
 $("start").onclick = () => {
-  if (hosting) {
+  if (hosting && relay && net) {
+    $("start").disabled = true;
+    net.send("server", {
+      kind: "launch",
+      roster,
+      rules,
+      fill: $("fill").checked,
+    });
+  } else if (hosting) {
     begin(newRound(roster, $("fill").checked, rules));
     broadcast("start");
   }
@@ -487,7 +500,7 @@ const mine = () => round.players.find((p) => p.id === myId);
 function begin(state) {
   if (!arena) arena = island(scene);
   round = state;
-  if (hosting) {
+  if (hosting && !(relay && net)) {
     matchId = randomCode();
     updateNo = 0;
     sent = new Map();
@@ -575,7 +588,8 @@ function finish() {
   beep(won ? 430 : 255, 0.56, 0.12, won ? 970 : 95);
 }
 // Chromium can report the pointer warp as a large movement before capture.
-let locking = false;
+let locking = false,
+  firstLockedMove = false;
 function lock() {
   if ($("mobile").checked) return;
   const surface = $("world");
@@ -614,6 +628,7 @@ $("resume").onclick = () => {
 };
 document.addEventListener("pointerlockchange", () => {
   locking = false;
+  firstLockedMove = !!document.pointerLockElement;
   if (!document.pointerLockElement && $("pack").hidden) openPause();
 });
 addEventListener("keydown", (e) => {
@@ -668,6 +683,15 @@ addEventListener("mousemove", (e) => {
     !locking &&
     (document.pointerLockElement || firing || zoom)
   ) {
+    if (firstLockedMove) {
+      firstLockedMove = false;
+      // Ignore Chromium warping the cursor to the window center on capture.
+      if (
+        Math.abs(Math.abs(e.movementX) - innerWidth / 2) <= 1 &&
+        Math.abs(Math.abs(e.movementY) - innerHeight / 2) <= 1
+      )
+        return;
+    }
     const scale = ((zoom ? 0.00167 : 0.00345) * $("sensitivity").value) / 100;
     yaw -= e.movementX * scale;
     pitch = pitchLimit(pitch - e.movementY * scale);
@@ -901,14 +925,19 @@ function dashboard(t, me, alive) {
   if (net && t - prevPing > 1.5) {
     const msg = { kind: "ping", ts: performance.now() };
     prevPing = t;
-    if (hosting) {
+    if (relay) net.send("server", msg);
+    else if (hosting) {
       const key = peers.keys().next().value;
       if (key) net.send(key, msg);
     } else net.send("host", msg);
   }
   $("perf").hidden = !$("metrics").checked;
   $("perf").textContent =
-    fps + " FPS  •  " + (net ? (ping == null ? "…" : ping + " ms") : "Offline");
+    fps +
+    " FPS  •  " +
+    (net
+      ? (relay ? "Server " : "") + (ping == null ? "…" : ping + " ms")
+      : "Offline");
   const context = hint(round, me);
 
   $("hint").textContent = !me.hp
@@ -1017,7 +1046,7 @@ function controls(dt) {
 function frame(t, dt) {
   if (ending || (pause && !net)) return;
   const input = controls(dt);
-  if (hosting) {
+  if (!sync) {
     packet += dt;
     commands[myId] = input;
     if (net) expireInputs(commands, performance.now());
@@ -1033,10 +1062,10 @@ function frame(t, dt) {
     if (round.over) return finish();
   } else {
     elapsed = sync.update(round, input, elapsed + dt, (m) =>
-      net.send("host", { ...m, matchId }),
+      net.send(relay ? "server" : "host", { ...m, matchId }),
     );
   }
-  paint(t, dt);
+  paint(t, dt, sync ? sync.display(round, dt) : round);
 }
 
 const ctx = $("hud").getContext("2d"),
@@ -1068,7 +1097,7 @@ function honkSound() {
   beep(345, 0.24, 0.085, 540, "sawtooth");
   setTimeout(() => beep(411, 0.23, 0.074, 262, "sawtooth"), 162);
 }
-function paint(t, dt) {
+function paint(t, dt, round) {
   const me = mine(),
     alive = round.players.filter((p) => p.hp),
     target = me.hp
@@ -1076,7 +1105,7 @@ function paint(t, dt) {
       : alive.find((p) => p.id === followId) || alive[0] || me;
   followId = target.id;
   const a = me.hp ? yaw : target.a;
-  const blend = hosting ? 1 : 1 - Math.exp(-dt * 27);
+
   const correction = sync?.correction(dt);
   arena.update(round, t, camera);
   dashboard(t, me, alive);
@@ -1085,9 +1114,8 @@ function paint(t, dt) {
     m.root.visible = !!(p.hp || p.fallen) && p.air !== 2 && !p.left;
     if (p.ride >= 0 && round.vehicles[p.ride].type === "Car")
       m.root.visible = false;
-    const factor = p === me ? 1 : blend;
-    m.root.position.x += (p.x - m.root.position.x) * factor;
-    m.root.position.z += (p.z - m.root.position.z) * factor;
+    m.root.position.x = p.x;
+    m.root.position.z = p.z;
     if (p === me && correction) {
       m.root.position.x += correction.x;
       m.root.position.z += correction.z;
@@ -1159,7 +1187,7 @@ function paint(t, dt) {
     if (e.i <= lastEvent) continue;
     lastEvent = e.i;
     const near = distance(e, target) < 17;
-    const predicted = !hosting && e.source === myId;
+    const predicted = sync && e.source === myId;
     if (e.type === "fire") {
       if (near && !predicted)
         beep([615, 990, 271][e.text], 0.105, 0.042, 110, "triangle");
